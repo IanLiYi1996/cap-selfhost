@@ -131,7 +131,7 @@ async function distribute(version, marketingVersion) {
 	for (;;) {
 		const builds = await api(
 			"GET",
-			`/v1/builds?filter[app]=${app.id}&filter[version]=${version}&include=preReleaseVersion&fields[builds]=version,processingState&fields[preReleaseVersions]=version`,
+			`/v1/builds?filter[app]=${app.id}&filter[version]=${version}&include=preReleaseVersion&fields[builds]=version,processingState,preReleaseVersion&fields[preReleaseVersions]=version`,
 		);
 		const versions = new Map(
 			(builds.included ?? []).map((v) => [v.id, v.attributes.version]),
