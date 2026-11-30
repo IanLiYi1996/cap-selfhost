@@ -17,7 +17,7 @@ struct SignInView: View {
             }
         }
         .task {
-            if model == nil { model = SignInModel(api: app.services.api) }
+            if model == nil { model = SignInModel(api: app.services.api, needsServer: app.needsServer) }
             await model?.loadConfig()
         }
         .inAppSafari()
@@ -34,6 +34,11 @@ struct SignInView: View {
 
                 Group {
                     switch model.step {
+                    case .server:
+                        ServerPanel(model: model, canCancel: !app.needsServer) {
+                            Task { await connect(model) }
+                        }
+                        .transition(.asymmetric(insertion: .move(edge: .leading).combined(with: .opacity), removal: .move(edge: .leading).combined(with: .opacity)))
                     case .start:
                         StartPanel(model: model) { provider in
                             Task { await signIn(model, provider: provider) }
@@ -53,22 +58,27 @@ struct SignInView: View {
 
             Spacer(minLength: 16)
 
-            legal
-                .padding(.bottom, 8)
-                .layoutPriority(1)
+            if model.step != .server {
+                legal
+                    .padding(.bottom, 8)
+                    .layoutPriority(1)
+            }
         }
         .frame(maxWidth: 520)
         .frame(maxWidth: .infinity)
     }
 
     private func header(_ model: SignInModel) -> some View {
-        VStack(spacing: 8) {
-            Text(model.step == .start ? "Sign in to Cap" : "Check your email")
+        let (title, subtitle) = switch model.step {
+        case .server: ("Connect to Cap", "Enter the address of the Cap server you sign in to.")
+        case .start: ("Sign in to Cap", "Beautiful screen recordings, owned by you.")
+        case .code: ("Check your email", "We sent you a 6-digit sign in code.")
+        }
+        return VStack(spacing: 8) {
+            Text(title)
                 .font(.largeTitle.weight(.bold))
                 .contentTransition(.opacity)
-            Text(model.step == .start
-                ? "Beautiful screen recordings, owned by you."
-                : "We sent you a 6-digit sign in code.")
+            Text(subtitle)
                 .font(.body)
                 .foregroundStyle(.secondary)
                 .contentTransition(.opacity)
@@ -85,6 +95,12 @@ struct SignInView: View {
             .multilineTextAlignment(.center)
             .padding(.horizontal, 40)
             .tint(.primary)
+    }
+
+    private func connect(_ model: SignInModel) async {
+        guard let environment = await model.checkServer(allowInsecureLocalhost: AppServices.allowsLocalServers) else { return }
+        await app.connect(to: environment)
+        model.serverConnected()
     }
 
     private func signIn(_ model: SignInModel, provider: String) async {
@@ -197,7 +213,73 @@ private struct StartPanel: View {
                 } action: { onProvider("google") }
                 .disabled(model.activity != nil)
             }
+
+            Button {
+                model.changeServer()
+            } label: {
+                Label(app.services.environment.displayAddress, systemImage: "server.rack")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .disabled(model.activity != nil)
+            .padding(.top, 4)
+            .accessibilityLabel("Server, \(app.services.environment.displayAddress)")
+            .accessibilityHint("Connect to a different Cap server")
         }
+    }
+}
+
+private struct ServerPanel: View {
+    @Bindable var model: SignInModel
+    let canCancel: Bool
+    let onConnect: () -> Void
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        VStack(spacing: 14) {
+            TextField("cap.example.com", text: $model.serverAddress)
+                .textContentType(.URL)
+                .keyboardType(.URL)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.go)
+                .focused($focused)
+                .onSubmit(onConnect)
+                .padding(.horizontal, 18)
+                .frame(height: 52)
+                .background(Color(.secondarySystemBackground), in: .capsule)
+                .overlay(Capsule().strokeBorder(focused ? Color.primary.opacity(0.25) : .clear, lineWidth: 1))
+                .animation(.snappy(duration: 0.15), value: focused)
+                .accessibilityLabel("Server address")
+
+            if let error = model.errorMessage {
+                ErrorText(error)
+            }
+
+            Button {
+                focused = false
+                onConnect()
+            } label: {
+                HStack(spacing: 8) {
+                    if model.activity == .server {
+                        ProgressView().tint(Color(.systemBackground))
+                    } else {
+                        Image(systemName: "server.rack")
+                    }
+                    Text("Continue")
+                }
+            }
+            .buttonStyle(InkButtonStyle())
+            .disabled(!model.canSubmitServer)
+
+            if canCancel {
+                Button("Cancel") { model.serverConnected() }
+                    .font(.subheadline.weight(.semibold))
+                    .disabled(model.activity != nil)
+            }
+        }
+        .onAppear { focused = model.serverAddress.isEmpty }
     }
 }
 

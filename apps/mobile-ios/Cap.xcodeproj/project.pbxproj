@@ -356,7 +356,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "if [ \"$CONFIGURATION\" = \"Release\" ] && [ \"$PLATFORM_NAME\" = \"iphoneos\" ]; then\n  major=${SDK_VERSION%%.*}\n  rest=${SDK_VERSION#*.}\n  minor=${rest%%.*}\n  if [ \"$major\" -lt 27 ] || { [ \"$major\" -eq 27 ] && [ \"$minor\" -lt 1 ]; }; then\n    echo \"error: Release builds need the iOS 27.1 SDK or later, not $SDK_VERSION. Older SDKs run Cap letterboxed in compatibility mode on iPhone Duo. Archive with Xcode 27.1 or later; the deployment target stays $IPHONEOS_DEPLOYMENT_TARGET.\"\n    exit 1\n  fi\nfi\n";
+			shellScript = "if [ \"$CONFIGURATION\" = \"Release\" ] && [ \"$PLATFORM_NAME\" = \"iphoneos\" ] && [ \"${CAP_ALLOW_OLDER_SDK:-NO}\" != \"YES\" ]; then\n  major=${SDK_VERSION%%.*}\n  rest=${SDK_VERSION#*.}\n  minor=${rest%%.*}\n  if [ \"$major\" -lt 27 ] || { [ \"$major\" -eq 27 ] && [ \"$minor\" -lt 1 ]; }; then\n    echo \"error: Release builds need the iOS 27.1 SDK or later, not $SDK_VERSION. Older SDKs run Cap letterboxed in compatibility mode on iPhone Duo. Archive with Xcode 27.1 or later; the deployment target stays $IPHONEOS_DEPLOYMENT_TARGET.\"\n    exit 1\n  fi\nfi\n";
 			showEnvVarsInLog = 0;
 		};
 /* End PBXShellScriptBuildPhase section */
@@ -472,9 +472,9 @@
 		CA0000000000000000000021 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				CAP_API_BASE_URL = "https://cap.so";
-				CAP_BUNDLE_ID_PREFIX = so.cap.mobile;
-				DEVELOPMENT_TEAM = 47B7FCLL43;
+				CAP_API_BASE_URL = "";
+				CAP_BUNDLE_ID_PREFIX = com.capselfhost.app;
+				DEVELOPMENT_TEAM = BUA6W9H7T3;
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
 				CLANG_ANALYZER_NONNULL = YES;
@@ -509,9 +509,9 @@
 		CA0000000000000000000022 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				CAP_API_BASE_URL = "https://cap.so";
-				CAP_BUNDLE_ID_PREFIX = so.cap.mobile;
-				DEVELOPMENT_TEAM = 47B7FCLL43;
+				CAP_API_BASE_URL = "";
+				CAP_BUNDLE_ID_PREFIX = com.capselfhost.app;
+				DEVELOPMENT_TEAM = BUA6W9H7T3;
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
 				CLANG_ANALYZER_NONNULL = YES;

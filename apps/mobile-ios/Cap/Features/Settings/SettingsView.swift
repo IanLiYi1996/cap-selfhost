@@ -104,6 +104,12 @@ struct SettingsView: View {
                 }
                 .foregroundStyle(.primary)
                 LabeledContent {
+                    Text(session.services.environment.displayAddress)
+                } label: {
+                    Label("Server", systemImage: "server.rack")
+                }
+                .accessibilityHint("Sign out to connect to a different server")
+                LabeledContent {
                     Text(version).monospacedDigit()
                 } label: {
                     Label("Version", systemImage: "info.circle")

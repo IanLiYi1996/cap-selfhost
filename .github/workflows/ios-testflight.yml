@@ -1,0 +1,126 @@
+name: iOS TestFlight
+
+on:
+  workflow_dispatch:
+    inputs:
+      api_base_url:
+        description: Server prefilled in the app (optional; people can enter their own on the sign-in screen)
+        required: false
+  push:
+    branches:
+      - release/ios-testflight
+
+concurrency:
+  group: ios-testflight
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  testflight:
+    runs-on: macos-26
+    timeout-minutes: 90
+    env:
+      APPSTORE_KEY_ID: ${{ secrets.APPSTORE_KEY_ID }}
+      APPSTORE_ISSUER_ID: ${{ secrets.APPSTORE_ISSUER_ID }}
+      CAP_API_BASE_URL: ${{ inputs.api_base_url || vars.IOS_CAP_API_BASE_URL }}
+      CAP_TEAM_ID: BUA6W9H7T3
+      XCODE_APP: /Applications/Xcode_26.6.app
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+
+      - name: Check configuration
+        run: |
+          test -n "$APPSTORE_KEY_ID" || { echo "::error::Missing APPSTORE_KEY_ID secret"; exit 1; }
+          test -n "$APPSTORE_ISSUER_ID" || { echo "::error::Missing APPSTORE_ISSUER_ID secret"; exit 1; }
+          case "$CAP_API_BASE_URL" in
+            ""|https://*) ;;
+            *) echo "::error::api_base_url must start with https://"; exit 1 ;;
+          esac
+
+      - name: Install App Store Connect key
+        env:
+          APPSTORE_PRIVATE_KEY: ${{ secrets.APPSTORE_PRIVATE_KEY }}
+        run: |
+          mkdir -p ~/.appstoreconnect/private_keys
+          printf '%s\n' "$APPSTORE_PRIVATE_KEY" > ~/.appstoreconnect/private_keys/AuthKey_${APPSTORE_KEY_ID}.p8
+          echo "APPSTORE_KEY_PATH=$HOME/.appstoreconnect/private_keys/AuthKey_${APPSTORE_KEY_ID}.p8" >> "$GITHUB_ENV"
+
+      - name: Select Xcode
+        run: |
+          sudo xcode-select -s "$XCODE_APP/Contents/Developer"
+          sw_vers
+          xcodebuild -version
+          xcodebuild -showsdks | grep iphoneos
+
+      - name: Test CapKit
+        working-directory: apps/mobile-ios/CapKit
+        run: swift test
+
+      - name: Pick build number
+        id: version
+        run: |
+          echo "build=$(node apps/mobile-ios/scripts/testflight.mjs next-build)" >> "$GITHUB_OUTPUT"
+          echo "marketing=$(sed -nE 's/.*MARKETING_VERSION = ([0-9.]+);.*/\1/p' apps/mobile-ios/Cap.xcodeproj/project.pbxproj | head -1)" >> "$GITHUB_OUTPUT"
+
+      - name: Archive
+        working-directory: apps/mobile-ios
+        run: |
+          set -o pipefail
+          xcodebuild archive \
+            -project Cap.xcodeproj -scheme Cap -configuration Release \
+            -destination "generic/platform=iOS" \
+            -archivePath "$RUNNER_TEMP/Cap.xcarchive" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$APPSTORE_KEY_PATH" \
+            -authenticationKeyID "$APPSTORE_KEY_ID" \
+            -authenticationKeyIssuerID "$APPSTORE_ISSUER_ID" \
+            CAP_API_BASE_URL="$CAP_API_BASE_URL" \
+            CAP_ALLOW_OLDER_SDK=YES \
+            CURRENT_PROJECT_VERSION="${{ steps.version.outputs.build }}" \
+            | tee "$RUNNER_TEMP/archive.log" | grep -E "error:|warning: .*(sign|provision)|ARCHIVE" || true
+          test -d "$RUNNER_TEMP/Cap.xcarchive"
+
+      - name: Upload to App Store Connect
+        run: |
+          cat > "$RUNNER_TEMP/ExportOptions.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>teamID</key><string>$CAP_TEAM_ID</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+            <key>uploadSymbols</key><true/>
+          </dict>
+          </plist>
+          EOF
+          set -o pipefail
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/Cap.xcarchive" \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
+            -exportPath "$RUNNER_TEMP/export" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$APPSTORE_KEY_PATH" \
+            -authenticationKeyID "$APPSTORE_KEY_ID" \
+            -authenticationKeyIssuerID "$APPSTORE_ISSUER_ID" \
+            | tee "$RUNNER_TEMP/export.log"
+
+      - name: Add to TestFlight group
+        run: node apps/mobile-ios/scripts/testflight.mjs distribute "${{ steps.version.outputs.build }}" "${{ steps.version.outputs.marketing }}"
+
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: ios-testflight-logs
+          path: |
+            ${{ runner.temp }}/*.log
+            ${{ runner.temp }}/export/*.plist
+          if-no-files-found: ignore

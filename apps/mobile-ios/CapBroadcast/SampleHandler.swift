@@ -311,11 +311,15 @@ final class SampleHandler: RPBroadcastSampleHandler, @unchecked Sendable {
     }
 
     private static func environment() -> CapEnvironment? {
-        guard let configured = Bundle.main.object(forInfoDictionaryKey: "CapAPIBaseURL") as? String else { return nil }
         #if DEBUG
-        return CapEnvironment(string: configured, allowInsecureLocalhost: true)
+        let allowLocal = true
         #else
-        return CapEnvironment(string: configured, allowInsecureLocalhost: false)
+        let allowLocal = false
         #endif
+        if let saved = ServerPreference.saved(in: UserDefaults(suiteName: ScreenRecordingStore.groupIdentifier), allowInsecureLocalhost: allowLocal) {
+            return saved
+        }
+        guard let configured = Bundle.main.object(forInfoDictionaryKey: "CapAPIBaseURL") as? String else { return nil }
+        return CapEnvironment(string: configured, allowInsecureLocalhost: allowLocal)
     }
 }

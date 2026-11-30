@@ -5,7 +5,8 @@ import os
 import UIKit
 
 nonisolated final class AppServices: Sendable {
-    let environment: CapEnvironment
+    let server: CapServer
+    var environment: CapEnvironment { server.environment }
     let vault: CredentialVault
     let api: CapAPI
     let images: ImagePipeline
@@ -30,8 +31,10 @@ nonisolated final class AppServices: Sendable {
             store.delete()
             defaults.set(true, forKey: installMarkerKey)
         }
-        return AppServices(environment: resolveEnvironment(), store: store, firstLaunch: firstLaunch)
+        return AppServices(environment: resolveEnvironment() ?? .production, store: store, firstLaunch: firstLaunch)
     }()
+
+    static var sharedDefaults: UserDefaults? { UserDefaults(suiteName: ScreenRecordingStore.groupIdentifier) }
 
     static var uploadsDirectory: URL {
         URL.applicationSupportDirectory.appending(path: "CapUploads", directoryHint: .isDirectory)
@@ -59,19 +62,20 @@ nonisolated final class AppServices: Sendable {
         let (stream, continuation) = AsyncStream.makeStream(of: CredentialSnapshot.self, bufferingPolicy: .bufferingNewest(4))
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "1"
+        let server = CapServer(environment)
         let api = CapAPI(
-            environment: environment,
+            server: server,
             userAgent: "Cap-iOS/\(version) (\(build))",
             credentials: { vault.credentials },
             onUnauthorized: { continuation.yield($0) }
         )
-        self.environment = environment
+        self.server = server
         self.vault = vault
         self.api = api
         self.unauthorized = stream
-        images = ImagePipeline(environment: environment, headers: { api.mediaHeaders(for: $0) })
+        images = ImagePipeline(server: server, headers: { api.mediaHeaders(for: $0) })
         cache = DiskCache()
-        uploads = UploadEngine(environment: environment)
+        uploads = UploadEngine(server: server)
         backgroundUploads = BackgroundUploads(directory: Self.uploadsDirectory)
         recordings = RecordingUploads(
             root: Self.recordingsDirectory,
@@ -102,21 +106,40 @@ nonisolated final class AppServices: Sendable {
         self.firstLaunch = firstLaunch
     }
 
-    static func resolveEnvironment() -> CapEnvironment {
+    #if DEBUG
+    static let allowsLocalServers = true
+    #else
+    static let allowsLocalServers = false
+    #endif
+
+    /// The server chosen on the sign-in screen, else the one the build was made for. Nil when
+    /// neither exists, and the sign-in screen asks for one.
+    static func resolveEnvironment() -> CapEnvironment? {
         #if DEBUG
         if let override = ProcessInfo.processInfo.environment["CAP_API_BASE_URL"],
            let environment = CapEnvironment(string: override, allowInsecureLocalhost: true) {
             return environment
         }
-        let allowLocal = true
-        #else
-        let allowLocal = false
         #endif
+        if let saved = ServerPreference.saved(in: sharedDefaults, allowInsecureLocalhost: allowsLocalServers) {
+            return saved
+        }
         if let configured = Bundle.main.object(forInfoDictionaryKey: "CapAPIBaseURL") as? String,
-           let environment = CapEnvironment(string: configured, allowInsecureLocalhost: allowLocal) {
+           let environment = CapEnvironment(string: configured, allowInsecureLocalhost: allowsLocalServers) {
             return environment
         }
-        return .production
+        return nil
+    }
+
+    /// Only while signed out: nothing is in flight then, and the caches were wiped on sign out.
+    func connect(to environment: CapEnvironment) async {
+        guard vault.credentials == nil else { return }
+        if environment != server.environment {
+            await cache.removeAll()
+            await images.removeAll()
+        }
+        server.switchTo(environment)
+        ServerPreference.save(environment, in: Self.sharedDefaults)
     }
 }
 
@@ -160,11 +183,13 @@ final class AppModel {
 
     let services: AppServices
     private(set) var phase: Phase
+    private(set) var needsServer: Bool
     var signedOutNotice: String?
     var pendingShareLink: ShareTarget?
 
     init() {
         services = AppServices.shared
+        needsServer = AppServices.resolveEnvironment() == nil
         let firstLaunch = services.firstLaunch
         #if DEBUG
         Self.seedDebugSession(services)
@@ -237,6 +262,13 @@ final class AppModel {
         guard services.vault.clear(ifMatching: snapshot) else { return }
         Self.log.notice("Session rejected by server, signing out")
         await finishSignOut(notice: "Your session expired. Sign in again.")
+    }
+
+    func connect(to environment: CapEnvironment) async {
+        guard case .signedOut = phase else { return }
+        await services.connect(to: environment)
+        needsServer = false
+        Usage.track("server_selected")
     }
 
     func completeSignIn(_ session: APIKeySession) throws {
