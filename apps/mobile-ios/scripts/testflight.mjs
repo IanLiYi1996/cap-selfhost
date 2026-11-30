@@ -102,6 +102,34 @@ async function nextBuild() {
 	console.log(latest + 1);
 }
 
+async function setWhatsNew(buildId, whatsNew) {
+	const existing = await api(
+		"GET",
+		`/v1/builds/${buildId}/betaBuildLocalizations?fields[betaBuildLocalizations]=locale`,
+	);
+	const localization = existing.data.find(
+		(l) => l.attributes.locale === "en-US",
+	);
+	if (localization) {
+		await api("PATCH", `/v1/betaBuildLocalizations/${localization.id}`, {
+			data: {
+				type: "betaBuildLocalizations",
+				id: localization.id,
+				attributes: { whatsNew },
+			},
+		});
+	} else {
+		await api("POST", "/v1/betaBuildLocalizations", {
+			data: {
+				type: "betaBuildLocalizations",
+				attributes: { locale: "en-US", whatsNew },
+				relationships: { build: { data: { type: "builds", id: buildId } } },
+			},
+		});
+	}
+	console.log(`==> What to Test: ${whatsNew}`);
+}
+
 async function ensureGroup(appId) {
 	const groups = await allPages(`/v1/apps/${appId}/betaGroups?limit=200`);
 	const existing = groups.find(
@@ -166,6 +194,8 @@ async function distribute(version, marketingVersion) {
 		});
 		console.log("==> Answered export compliance: no non-exempt encryption");
 	}
+
+	if (process.env.WHATS_NEW) await setWhatsNew(build.id, process.env.WHATS_NEW);
 
 	const group = await ensureGroup(app.id);
 	const groupBuilds = await allPages(

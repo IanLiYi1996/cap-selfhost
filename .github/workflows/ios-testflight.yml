@@ -6,6 +6,10 @@ on:
       api_base_url:
         description: Server prefilled in the app (optional; people can enter their own on the sign-in screen)
         required: false
+      whats_new:
+        description: TestFlight "What to Test" notes
+        required: false
+        default: Bug fixes and improvements.
   push:
     branches:
       - release/ios-testflight
@@ -26,6 +30,7 @@ jobs:
       APPSTORE_ISSUER_ID: ${{ secrets.APPSTORE_ISSUER_ID }}
       CAP_API_BASE_URL: ${{ inputs.api_base_url || vars.IOS_CAP_API_BASE_URL }}
       CAP_TEAM_ID: BUA6W9H7T3
+      WHATS_NEW: ${{ inputs.whats_new || 'Bug fixes and improvements.' }}
       XCODE_APP: /Applications/Xcode_26.6.app
     steps:
       - uses: actions/checkout@v5
