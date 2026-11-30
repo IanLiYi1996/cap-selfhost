@@ -80,4 +80,31 @@ Archive App Store and TestFlight builds with Xcode 27.1 or later. iOS decides ho
 
 Release builds turn on Enhanced Security, which adds an `arm64e` slice. Xcode 27 builds local Swift packages for `arm64e` only when the workspace asks, so `Cap.xcodeproj/project.xcworkspace/xcshareddata/WorkspaceSettings.xcsettings` sets `iOSPackagesShouldBuildARM64e`. Without it, Release builds stop at `Unable to resolve module dependency: 'CapKit'`. App Store Connect also rejects iOS 27 SDK uploads whose Enhanced Security entitlements lack `com.apple.security.hardened-process.enhanced-security-version-string`, so `Cap.entitlements` sets it next to the integer `enhanced-security-version` that iOS 26 reads.
 
-The bundle identifier is `so.cap.mobile` under team `47B7FCLL43`, matching the App Store record the Expo app was prepared for. Associated Domains are not enabled yet because cap.so does not serve an `apple-app-site-association` file. `cap://s/<id>` links and pasted share links work today.
+The bundle identifier is `so.cap.mobile` under team `47B7FCLL43`, matching the App Store record the Expo app was prepared for. Both are build settings on the project (see below), not literals. Associated Domains are not enabled yet because cap.so does not serve an `apple-app-site-association` file. `cap://s/<id>` links and pasted share links work today.
+
+## Build for your own Cap server
+
+The App Store app only talks to cap.so. To use the app with a self-hosted Cap, build and sign it yourself. Three project-level build settings decide who the app is and where it connects; every target inherits them:
+
+| Setting | Default | Set it to |
+|---|---|---|
+| `CAP_API_BASE_URL` | `https://cap.so` | Your Cap's address, e.g. `https://cap.example.com` |
+| `CAP_BUNDLE_ID_PREFIX` | `so.cap.mobile` | A bundle ID you own, e.g. `com.example.cap` |
+| `DEVELOPMENT_TEAM` | `47B7FCLL43` | Your Apple Developer team ID |
+
+From the prefix come the app (`<prefix>`), the screen recording extension (`<prefix>.broadcast`), the Live Activity widget (`<prefix>.widgets`), the shared app group (`group.<prefix>`) and the keychain group the extension reads the session from. Register those App IDs and the app group in your developer account (or let Xcode's automatic signing do it), with Push Notifications if your server sends them.
+
+Set the values in Xcode under the Cap project's Build Settings (User-Defined), or pass them to `xcodebuild`:
+
+```sh
+xcodebuild -project Cap.xcodeproj -scheme Cap -configuration Release \
+  -destination "generic/platform=iOS" -archivePath build/Cap.xcarchive archive \
+  CAP_API_BASE_URL=https://cap.example.com \
+  CAP_BUNDLE_ID_PREFIX=com.example.cap \
+  DEVELOPMENT_TEAM=ABCDE12345
+```
+
+Then export the archive for TestFlight, ad hoc or enterprise distribution as usual.
+
+Sign-in: the app offers what the server reports at `/api/mobile/session/config`. A server with OpenID Connect configured (`OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`) shows "Continue with <OIDC_NAME>", which opens the server's own login in the browser and returns to the app signed in. The email code option is hidden on servers that cannot send email.
+

@@ -960,11 +960,45 @@ public struct AuthConfig: Codable, Sendable, Hashable {
     public let appleAuthAvailable: Bool
     public let googleAuthAvailable: Bool
     public let workosAuthAvailable: Bool
+    /// The instance's own OpenID Connect sign-in, completed in the browser.
+    public let oidcAuthAvailable: Bool
+    public let oidcName: String
+    /// False on an instance that cannot send sign-in codes by email.
+    public let emailAuthAvailable: Bool
 
-    public init(appleAuthAvailable: Bool, googleAuthAvailable: Bool, workosAuthAvailable: Bool) {
+    public init(
+        appleAuthAvailable: Bool,
+        googleAuthAvailable: Bool,
+        workosAuthAvailable: Bool,
+        oidcAuthAvailable: Bool = false,
+        oidcName: String = "SSO",
+        emailAuthAvailable: Bool = true
+    ) {
         self.appleAuthAvailable = appleAuthAvailable
         self.googleAuthAvailable = googleAuthAvailable
         self.workosAuthAvailable = workosAuthAvailable
+        self.oidcAuthAvailable = oidcAuthAvailable
+        self.oidcName = oidcName
+        self.emailAuthAvailable = emailAuthAvailable
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case appleAuthAvailable, googleAuthAvailable, workosAuthAvailable
+        case oidcAuthAvailable, oidcName, emailAuthAvailable
+    }
+
+    /// Servers from before OIDC and email availability were reported omit
+    /// those fields; they offer email codes and no OIDC.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        appleAuthAvailable = try container.decode(Bool.self, forKey: .appleAuthAvailable)
+        googleAuthAvailable = try container.decode(Bool.self, forKey: .googleAuthAvailable)
+        workosAuthAvailable = try container.decode(Bool.self, forKey: .workosAuthAvailable)
+        oidcAuthAvailable = try container.decodeIfPresent(Bool.self, forKey: .oidcAuthAvailable) ?? false
+        let name = try container.decodeIfPresent(String.self, forKey: .oidcName)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        oidcName = name.flatMap { $0.isEmpty ? nil : String($0.prefix(40)) } ?? "SSO"
+        emailAuthAvailable = try container.decodeIfPresent(Bool.self, forKey: .emailAuthAvailable) ?? true
     }
 
     public static let fallback = AuthConfig(appleAuthAvailable: true, googleAuthAvailable: true, workosAuthAvailable: true)

@@ -9,6 +9,15 @@
 #   --skip-images        deploy infrastructure only, keep the current images
 #   --force              roll services even if a transcription is in flight
 #   --plan               show what would happen, change nothing
+#
+# Sign-in through a company OIDC identity provider (company SSO), set
+# once and remembered for later deploys:
+#   --federation-issuer URL         the IdP's issuer
+#   --federation-client-id ID       the client registered at the IdP
+#   --federation-secret-name NAME   Secrets Manager secret holding its client secret
+#   --federation-name NAME          name shown and used for the provider (default SSO)
+#   --federation-scopes "a b"       scopes to request (default openid)
+#   --federation-email-domain D     only accept emails at this domain
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -22,6 +31,8 @@ WITH_WHISPER=false
 SKIP_IMAGES=false
 FORCE=false
 PLAN=false
+FED_KEYS="federationIssuer federationClientId federationClientSecretName federationName federationScopes federationEmailDomain"
+set_fed() { printf -v "FED_$1" '%s' "$2"; }
 while [ $# -gt 0 ]; do
 	case "$1" in
 	--admin-email) ADMIN_EMAIL="${2:?--admin-email needs a value}"; shift ;;
@@ -29,7 +40,13 @@ while [ $# -gt 0 ]; do
 	--skip-images) SKIP_IMAGES=true ;;
 	--force) FORCE=true ;;
 	--plan) PLAN=true ;;
-	-h | --help) sed -n '2,12p' "$0"; exit 0 ;;
+	--federation-issuer) set_fed federationIssuer "${2:?}"; shift ;;
+	--federation-client-id) set_fed federationClientId "${2:?}"; shift ;;
+	--federation-secret-name) set_fed federationClientSecretName "${2:?}"; shift ;;
+	--federation-name) set_fed federationName "${2:?}"; shift ;;
+	--federation-scopes) set_fed federationScopes "${2:?}"; shift ;;
+	--federation-email-domain) set_fed federationEmailDomain "${2:?}"; shift ;;
+	-h | --help) sed -n '2,21p' "$0"; exit 0 ;;
 	*) echo "unknown option: $1" >&2; exit 2 ;;
 	esac
 	shift
@@ -54,6 +71,35 @@ STATE="${CAP_DEPLOY_STATE_DIR:-$HOME/.cap-deploy/$ACCOUNT}"
 mkdir -p "$STATE" && chmod 700 "$STATE"
 note "deploy state in $STATE (keep it: it holds the CloudFront signing key)"
 
+# Federation settings given now are saved; later deploys reuse them, so
+# leaving the flags off never removes the identity provider.
+FED_FILE="$STATE/federation.env"
+if [ -f "$FED_FILE" ]; then
+	while IFS='=' read -r key value; do
+		case " $FED_KEYS " in
+		*" $key "*)
+			var="FED_$key"
+			[ -n "${!var:-}" ] || printf -v "$var" '%s' "$value"
+			;;
+		esac
+	done <"$FED_FILE"
+fi
+FED_CONTEXT=()
+: >"$FED_FILE.tmp"
+for key in $FED_KEYS; do
+	var="FED_$key"
+	value="${!var:-}"
+	[ -n "$value" ] || continue
+	FED_CONTEXT+=(-c "$key=$value")
+	printf '%s=%s\n' "$key" "$value" >>"$FED_FILE.tmp"
+done
+if [ -s "$FED_FILE.tmp" ]; then
+	mv "$FED_FILE.tmp" "$FED_FILE" && chmod 600 "$FED_FILE"
+	note "sign-in through ${FED_federationName:-SSO} at ${FED_federationIssuer:-?}"
+else
+	rm -f "$FED_FILE.tmp"
+fi
+
 for model in us.anthropic.claude-sonnet-5-5 us.anthropic.claude-opus-5-5; do
 	if aws bedrock-runtime converse --model-id "$model" \
 		--messages '[{"role":"user","content":[{"text":"ok"}]}]' \
@@ -63,6 +109,23 @@ for model in us.anthropic.claude-sonnet-5-5 us.anthropic.claude-opus-5-5; do
 		note "WARNING: Bedrock $model is not available in this account; enable model access, or summaries and Q&A will fail"
 	fi
 done
+
+# The meeting knowledge index embeds text and images with Nova 2 Multimodal
+# Embeddings and stores them in S3 Vectors.
+EMBEDDING_MODEL=amazon.nova-2-multimodal-embeddings-v1:0
+if aws bedrock-runtime invoke-model --model-id "$EMBEDDING_MODEL" \
+	--cli-binary-format raw-in-base64-out \
+	--body '{"taskType":"SINGLE_EMBEDDING","singleEmbeddingParams":{"embeddingPurpose":"GENERIC_INDEX","embeddingDimension":256,"text":{"truncationMode":"END","value":"ok"}}}' \
+	/dev/null >/dev/null 2>&1; then
+	note "Bedrock $EMBEDDING_MODEL: available"
+else
+	note "WARNING: Bedrock $EMBEDDING_MODEL is not available; enable model access, or knowledge search and indexing will fail"
+fi
+if ! aws s3vectors help >/dev/null 2>&1; then
+	note "WARNING: this AWS CLI has no s3vectors commands; update AWS CLI v2 (the stack itself does not need it)"
+elif ! aws s3vectors list-vector-buckets --max-results 1 >/dev/null 2>&1; then
+	note "WARNING: S3 Vectors is not reachable with these credentials in $REGION; knowledge search will fail"
+fi
 
 # --- CloudFront signing key --------------------------------------------------
 KEY="$STATE/cloudfront_private_key.pem"
@@ -92,7 +155,7 @@ resource() {
 		--query "StackResources[?ResourceType=='$1'].PhysicalResourceId" --output text
 }
 deploy_stack() {
-	cdk deploy "$STACK" --require-approval never --outputs-file outputs.json "$@"
+	cdk deploy "$STACK" --require-approval never --outputs-file outputs.json ${FED_CONTEXT[@]+"${FED_CONTEXT[@]}"} "$@"
 	# cdk deploy can exit 0 without deploying (eg. a concurrent cdk.out reader),
 	# so trust the stack status, not the exit code.
 	case "$(stack_status "$STACK")" in

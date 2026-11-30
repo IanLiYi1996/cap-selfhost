@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
 	addMaterial,
+	canDeleteMaterial,
 	MAX_MATERIAL_TEXT_CHARS,
 	MAX_MATERIALS,
 	type MaterialEntry,
@@ -100,5 +101,26 @@ describe("removeMaterial", () => {
 			manifest: { version: 1, materials: [entry("b")] },
 		});
 		expect(removeMaterial(manifest, "zzz").removed).toBe(null);
+	});
+});
+
+describe("canDeleteMaterial", () => {
+	const mine = { uploadedBy: "me" };
+	const theirs = { uploadedBy: "someone" };
+
+	it("lets members remove only what they uploaded", () => {
+		const member = { userId: "me", canManage: true, canModerate: false };
+		expect(canDeleteMaterial(member, mine)).toBe(true);
+		expect(canDeleteMaterial(member, theirs)).toBe(false);
+	});
+
+	it("lets the video's owner and organization admins remove anything", () => {
+		const admin = { userId: "admin", canManage: true, canModerate: true };
+		expect(canDeleteMaterial(admin, theirs)).toBe(true);
+	});
+
+	it("stops someone who left the organization from removing their old uploads", () => {
+		const former = { userId: "me", canManage: false, canModerate: false };
+		expect(canDeleteMaterial(former, mine)).toBe(false);
 	});
 });

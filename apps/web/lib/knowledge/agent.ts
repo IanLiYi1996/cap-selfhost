@@ -1,5 +1,7 @@
 import { type ToolSet, tool } from "ai";
 import { z } from "zod";
+import type { ImageSource } from "@/lib/artifacts/images";
+import { loadStoredImage } from "@/lib/artifacts/storage-images";
 import { formatPlayerTime } from "@/lib/player-time";
 import { fetchStorageUrl } from "@/lib/storage-fetch";
 import { findMaterial } from "@/lib/video-materials/context";
@@ -44,7 +46,10 @@ const READ_MAX_SECONDS = 15 * 60;
 const READ_MAX_PAGES = 10;
 const LOOK_MAX_IMAGES = 6;
 
-export function createKnowledgeTools(orgId: string): ToolSet {
+export function createKnowledgeTools(
+	orgId: string,
+	baseUrl: string,
+): { tools: ToolSet; images: ImageSource } {
 	const calls = { search: 0, read: 0, look: 0 };
 	const over = (kind: keyof typeof calls) => {
 		calls[kind] += 1;
@@ -61,7 +66,27 @@ export function createKnowledgeTools(orgId: string): ToolSet {
 		return loaded ?? null;
 	};
 
-	return {
+	const base = baseUrl.replace(/\/+$/, "");
+	const resultFor = (ref: string) => {
+		const result = seen.get(ref.replace(/^\[|\]$/g, ""));
+		const meeting = result ? meetings.get(result.videoId) : undefined;
+		return result && meeting ? { result, meeting } : null;
+	};
+	/** Results marked [has image] (keyframes, material pages), by ref. */
+	const images: ImageSource = {
+		load: async (ref) => {
+			const found = resultFor(ref);
+			return found?.result.imageKey
+				? loadStoredImage(found.meeting.bucket, found.result.imageKey)
+				: null;
+		},
+		href: (ref) => {
+			const found = resultFor(ref);
+			return found ? `${base}${found.result.href}` : null;
+		},
+	};
+
+	const tools: ToolSet = {
 		search_knowledge: tool({
 			description:
 				"Search all meetings you can see (transcripts, screen descriptions and keyframes, summaries and chapters, and uploaded documents with their page images). Returns up to about 12 meetings with their best matches.",
@@ -213,4 +238,5 @@ export function createKnowledgeTools(orgId: string): ToolSet {
 						},
 		}),
 	};
+	return { tools, images };
 }

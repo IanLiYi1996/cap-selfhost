@@ -62,7 +62,7 @@ enum RecordMode: String, CaseIterable, Identifiable {
 @MainActor
 @Observable
 final class ScreenRecorder {
-    static let extensionIdentifier = "so.cap.mobile.broadcast"
+    static let extensionIdentifier = "\(Bundle.main.bundleIdentifier ?? "so.cap.mobile").broadcast"
 
     /// True while the screen is being recorded or mirrored.
     private(set) var isCapturing = ScreenRecorder.currentScreen?.isCaptured ?? false

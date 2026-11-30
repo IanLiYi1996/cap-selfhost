@@ -95,6 +95,18 @@ export function addMaterial(
 	return { ok: true, manifest: { version: 1, materials: [...others, entry] } };
 }
 
+/** Who may remove a material: moderators, or whoever uploaded it while they
+ * can still add materials to the video. */
+export function canDeleteMaterial(
+	access: { userId: string; canManage: boolean; canModerate: boolean },
+	material: Pick<MaterialEntry, "uploadedBy">,
+): boolean {
+	return (
+		access.canModerate ||
+		(access.canManage && material.uploadedBy === access.userId)
+	);
+}
+
 export function removeMaterial(manifest: MaterialsManifest, id: string) {
 	const removed = manifest.materials.find((m) => m.id === id) ?? null;
 	return {

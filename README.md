@@ -19,6 +19,7 @@
 | **Claude 总结与章节** | Amazon Bedrock 上的 Claude Sonnet 5.5 生成标题、总结和章节 |
 | **视频问答(Ask 标签页)** | Claude Opus 5.5 基于**完整字幕 + 画面时间线 + 会议材料**回答,每个结论带可点击的 `[mm:ss]`;需要看清画面细节时自己调用 `look_at` 查看关键帧;每人的对话按视频保存,下次打开接着问 |
 | **会议材料** | 每个录屏一个 Materials 标签:上传 PDF、Word、PowerPoint、Excel、HTML、Markdown 等,长期保存;每页渲染成图片,模型为图表、表格、截图写视觉笔记,扫描件也能读;问答时与录屏一起引用(《文件名》[第 N 页]),材料很多时按目录检索、按页阅读、看原图 |
+| **生成文件** | 问答可以直接生成 PPT、Word、Excel、Markdown 并下载:幻灯片里嵌入会议截图和材料原页、原生图表,出处写进备注;需要统计或画图时在 AgentCore Code Interpreter 沙箱(无网络)里跑 Python;每条回答都能一键导出 |
 | **会议知识库** | Dashboard → Knowledge:用 S3 Vectors + Nova 2 多模态 embedding 索引所有会议的字幕、画面、关键帧、总结和材料页,混合检索;跨会议问答带可跳转的出处,权限与看视频完全一致 |
 | **实时字幕与翻译** | 桌面端 Instant 模式录制时,media-server 用 Amazon Transcribe Streaming 边录边出字幕(约 6–10 秒延迟);观看者可选语言,用 Amazon Translate 实时翻译 |
 | **画面时间线** | 按画面变化抽关键帧,Sonnet 5.5 逐段描述画面并**原样照抄屏幕文字**(幻灯片、代码、报错、界面数值),让问答也能回答"屏幕上显示了什么" |

@@ -6,7 +6,7 @@
 	<string>development</string>
 	<key>com.apple.security.application-groups</key>
 	<array>
-		<string>group.so.cap.mobile</string>
+		<string>group.$(CAP_BUNDLE_ID_PREFIX)</string>
 	</array>
 	<key>com.apple.security.hardened-process</key>
 	<true/>

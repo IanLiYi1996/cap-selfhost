@@ -3,8 +3,14 @@
 import { Button } from "@cap/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState } from "react";
-import ReactMarkdown from "react-markdown";
+import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
 import { useCurrentUser } from "@/app/Layout/AuthContext";
+import {
+	ARTIFACT_LINK,
+	ArtifactCard,
+	ExportAnswer,
+	visibleAnswer,
+} from "@/components/artifacts/ArtifactCard";
 import { splitTimestampCitations } from "@/lib/video-qa/citations";
 import { videoStatusQueryOptions } from "@/lib/video-status-query";
 import type { VideoData } from "../../types";
@@ -54,8 +60,20 @@ function Answer({
 	return (
 		<div className="text-sm text-gray-12 prose prose-sm prose-gray max-w-none prose-p:my-2 prose-ul:my-2 prose-ol:my-2 prose-li:my-0 prose-strong:text-gray-12 prose-pre:bg-gray-3 prose-pre:text-gray-12">
 			<ReactMarkdown
+				urlTransform={(url) =>
+					url.startsWith("cap://") ? url : defaultUrlTransform(url)
+				}
 				components={{
 					a: ({ href, children }) => {
+						const artifact = href?.match(ARTIFACT_LINK);
+						if (artifact?.[1]) {
+							return (
+								<ArtifactCard
+									id={artifact[1]}
+									label={typeof children === "string" ? children : undefined}
+								/>
+							);
+						}
 						if (href?.startsWith(SEEK_PREFIX)) {
 							const seconds = Number(href.slice(SEEK_PREFIX.length));
 							return (
@@ -209,9 +227,9 @@ export function Ask({
 				const { done, value } = await reader.read();
 				if (done) break;
 				answer += decoder.decode(value, { stream: true });
-				updateAnswer(answer);
+				updateAnswer(visibleAnswer(answer));
 			}
-			answer += decoder.decode();
+			answer = visibleAnswer(answer + decoder.decode());
 			updateAnswer(answer || "No answer was returned.", !answer);
 		} catch (error) {
 			if (controller.signal.aborted) {
@@ -295,7 +313,7 @@ export function Ask({
 						</div>
 					</div>
 				) : (
-					turns.map((turn) =>
+					turns.map((turn, index) =>
 						turn.role === "user" ? (
 							<div
 								key={turn.id}
@@ -311,10 +329,22 @@ export function Ask({
 								{turn.error ? (
 									turn.content
 								) : turn.content ? (
-									<Answer content={turn.content} onSeek={onSeek} />
+									<>
+										<Answer content={turn.content} onSeek={onSeek} />
+										{(!streaming || index < turns.length - 1) && (
+											<ExportAnswer
+												markdown={turn.content}
+												title={(turns[index - 1]?.content ?? "Answer").slice(
+													0,
+													60,
+												)}
+												videoId={data.id}
+											/>
+										)}
+									</>
 								) : (
 									<p className="text-sm animate-pulse text-gray-10">
-										Watching the video…
+										Watching the video… (making a file can take a minute)
 									</p>
 								)}
 							</div>

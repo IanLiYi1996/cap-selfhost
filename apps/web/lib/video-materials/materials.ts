@@ -1,6 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { db } from "@cap/database";
-import { organizationMembers, users, type videos } from "@cap/database/schema";
+import {
+	organizationMembers,
+	organizations,
+	users,
+	type videos,
+} from "@cap/database/schema";
 import { Storage } from "@cap/web-backend";
 import type { User, Video } from "@cap/web-domain";
 import { and, eq, inArray } from "drizzle-orm";
@@ -33,12 +38,22 @@ import { type Bucket, readText, updateJsonObject } from "./storage";
 type VideoRow = typeof videos.$inferSelect;
 
 export type MaterialsAccess =
-	| { status: "ok"; video: VideoRow; bucket: Bucket; canManage: boolean }
+	| {
+			status: "ok";
+			video: VideoRow;
+			bucket: Bucket;
+			userId: User.UserId;
+			/** May add materials: the video's owner and its organisation's members. */
+			canManage: boolean;
+			/** May remove anyone's materials: the video's owner and the
+			 * organisation's owners and admins. Others remove only their own. */
+			canModerate: boolean;
+	  }
 	| { status: "not_found" };
 
 /**
  * Anyone who can view the video can read its materials (and Q&A uses them);
- * the owner and members of the video's organisation can add and remove them.
+ * the owner and members of the video's organisation can add them.
  */
 export async function loadMaterialsAccess(
 	videoId: Video.VideoId,
@@ -47,10 +62,10 @@ export async function loadMaterialsAccess(
 	const video = await loadViewableVideo(videoId);
 	if (!video || video.isScreenshot) return { status: "not_found" };
 
-	let canManage = video.ownerId === userId;
-	if (!canManage) {
-		const [membership] = await db()
-			.select({ id: organizationMembers.id })
+	const isVideoOwner = video.ownerId === userId;
+	const [[membership], [organization]] = await Promise.all([
+		db()
+			.select({ role: organizationMembers.role })
 			.from(organizationMembers)
 			.where(
 				and(
@@ -58,14 +73,29 @@ export async function loadMaterialsAccess(
 					eq(organizationMembers.userId, userId),
 				),
 			)
-			.limit(1);
-		canManage = Boolean(membership);
-	}
+			.limit(1),
+		db()
+			.select({ ownerId: organizations.ownerId })
+			.from(organizations)
+			.where(eq(organizations.id, video.orgId))
+			.limit(1),
+	]);
+	const isOrgAdmin =
+		organization?.ownerId === userId ||
+		membership?.role === "owner" ||
+		membership?.role === "admin";
 
 	const [bucket] = await Storage.getAccessForVideo(
 		decodeStorageVideo(video),
 	).pipe(runPromise);
-	return { status: "ok", video, bucket, canManage };
+	return {
+		status: "ok",
+		video,
+		bucket,
+		userId,
+		canManage: isVideoOwner || Boolean(membership),
+		canModerate: isVideoOwner || isOrgAdmin,
+	};
 }
 
 export async function listMaterials(bucket: Bucket, video: VideoRow) {

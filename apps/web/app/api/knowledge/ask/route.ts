@@ -1,10 +1,17 @@
 import { isCrossSiteCookieWrite } from "@cap/database/auth/request-site";
 import { getCurrentUser } from "@cap/database/auth/session";
+import { serverEnv } from "@cap/env";
 import { stepCountIs, streamText } from "ai";
 import type { NextRequest } from "next/server";
 import { createRateLimiter } from "@/lib/ai/memory-rate-limit";
 import { isAiConfigured } from "@/lib/ai/provider";
 import { streamAnswer } from "@/lib/ai/stream-answer";
+import { isPythonEnabled, PythonSandbox } from "@/lib/artifacts/python";
+import {
+	ARTIFACT_INSTRUCTIONS,
+	createArtifactTools,
+	PYTHON_INSTRUCTIONS,
+} from "@/lib/artifacts/tools";
 import {
 	createKnowledgeTools,
 	KNOWLEDGE_INSTRUCTIONS,
@@ -21,10 +28,11 @@ import { parseAskRequest } from "@/lib/video-qa/request";
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
 
-const ANSWER_TIMEOUT_MS = 4 * 60 * 1000;
-const ANSWER_MAX_OUTPUT_TOKENS = 8000;
-// A few searches, reads and a look at images before the answer.
-const MAX_STEPS = 12;
+const ANSWER_TIMEOUT_MS = 6 * 60 * 1000;
+// A slide deck's spec is written as one tool call.
+const ANSWER_MAX_OUTPUT_TOKENS = 16_000;
+// Searches, reads, a look at images, Python and a file before the answer.
+const MAX_STEPS = 16;
 
 const isRateLimited = createRateLimiter(60_000, 8);
 
@@ -52,7 +60,19 @@ export async function POST(request: NextRequest) {
 	}
 
 	const { user, orgId } = session;
-	const tools = createKnowledgeTools(orgId);
+	const baseUrl = serverEnv().WEB_URL;
+	const knowledge = createKnowledgeTools(orgId, baseUrl);
+	const python = isPythonEnabled() ? new PythonSandbox() : null;
+	const tools = {
+		...knowledge.tools,
+		...createArtifactTools({
+			userId: user.id,
+			images: knowledge.images,
+			links: { baseUrl },
+			context: { kind: "knowledge", orgId },
+			python,
+		}),
+	};
 	const abortSignal = AbortSignal.any([
 		request.signal,
 		AbortSignal.timeout(ANSWER_TIMEOUT_MS),
@@ -68,7 +88,15 @@ export async function POST(request: NextRequest) {
 				instructions: [
 					{
 						role: "system",
-						content: `${KNOWLEDGE_INSTRUCTIONS}\n\nToday is ${new Date().toISOString().slice(0, 10)}.`,
+						content: [
+							KNOWLEDGE_INSTRUCTIONS,
+							ARTIFACT_INSTRUCTIONS,
+							"Image refs for files: the ref of a search result marked [has image], such as S1R3.",
+							python ? PYTHON_INSTRUCTIONS : "",
+							`Today is ${new Date().toISOString().slice(0, 10)}.`,
+						]
+							.filter(Boolean)
+							.join("\n\n"),
 					},
 				],
 				messages: [
@@ -97,6 +125,9 @@ export async function POST(request: NextRequest) {
 			})).catch((error) =>
 				console.error("[knowledge-qa] could not save history", error),
 			),
+		onClose: () => {
+			void python?.close();
+		},
 	});
 
 	return (

@@ -3,8 +3,10 @@ import { getCurrentUser } from "@cap/database/auth/session";
 import type { Video } from "@cap/web-domain";
 import type { NextRequest } from "next/server";
 import { queueKnowledgeIndex } from "@/lib/knowledge/queue";
+import { canDeleteMaterial } from "@/lib/video-materials/manifest";
 import {
 	deleteMaterial,
+	listMaterials,
 	loadMaterialsAccess,
 	materialDownloadUrl,
 } from "@/lib/video-materials/materials";
@@ -48,11 +50,17 @@ export async function DELETE(request: NextRequest, props: Props) {
 	if (access.status !== "ok") {
 		return Response.json({ error: "Video not found." }, { status: 404 });
 	}
-	if (!access.canManage) {
+	const material = (await listMaterials(access.bucket, access.video)).find(
+		(m) => m.id === materialId,
+	);
+	if (!material) {
+		return Response.json({ error: "Material not found." }, { status: 404 });
+	}
+	if (!canDeleteMaterial(access, material)) {
 		return Response.json(
 			{
 				error:
-					"Only the owner and members of its organization can remove materials.",
+					"Only whoever uploaded a material, the video's owner and organization admins can remove it.",
 			},
 			{ status: 403 },
 		);

@@ -1,11 +1,18 @@
 import { isCrossSiteCookieWrite } from "@cap/database/auth/request-site";
 import { getCurrentUser } from "@cap/database/auth/session";
+import { serverEnv } from "@cap/env";
 import type { Video } from "@cap/web-domain";
 import { stepCountIs, streamText } from "ai";
 import type { NextRequest } from "next/server";
 import { createRateLimiter } from "@/lib/ai/memory-rate-limit";
 import { isAiConfigured } from "@/lib/ai/provider";
 import { streamAnswer } from "@/lib/ai/stream-answer";
+import { isPythonEnabled, PythonSandbox } from "@/lib/artifacts/python";
+import {
+	ARTIFACT_INSTRUCTIONS,
+	createArtifactTools,
+	PYTHON_INSTRUCTIONS,
+} from "@/lib/artifacts/tools";
 import { materialSearchFor } from "@/lib/knowledge/material-search";
 import { updateJsonObject } from "@/lib/video-materials/storage";
 import {
@@ -14,15 +21,19 @@ import {
 	parseAskRequest,
 } from "@/lib/video-qa/ask";
 import { appendHistory, askHistoryKey } from "@/lib/video-qa/history";
+import { recordingImageSource } from "@/lib/video-qa/images";
 import { createMaterialTools } from "@/lib/video-qa/material-tools";
 
 export const dynamic = "force-dynamic";
 
-const ANSWER_TIMEOUT_MS = 4 * 60 * 1000;
-const ANSWER_MAX_OUTPUT_TOKENS = 8000;
-// Reading materials page by page takes a search, a read or two and maybe a
-// look at a page before the answer.
-const MAX_STEPS = 8;
+const ANSWER_TIMEOUT_MS = 6 * 60 * 1000;
+// A slide deck's spec is written as one tool call.
+const ANSWER_MAX_OUTPUT_TOKENS = 16_000;
+// Reading materials page by page, running Python and building a file each
+// take steps before the answer.
+const MAX_STEPS = 12;
+
+const RECORDING_IMAGE_REFS = `Image refs for files: frame@<seconds> is the recording's screen at that time (the stored frame nearest it); material:<file name>#<page> is a page of a material.`;
 
 const isRateLimited = createRateLimiter(60_000, 12);
 
@@ -93,13 +104,44 @@ export async function POST(
 		context: context.materialsContext,
 		search: materialSearchFor(context.video.id),
 	});
-	const allTools = {
+	const python = isPythonEnabled() ? new PythonSandbox() : null;
+	const artifactTools = createArtifactTools({
+		userId: user.id,
+		images: recordingImageSource({
+			bucket: context.bucket,
+			videoId,
+			framesIndex: context.framesIndex,
+			materials: context.materials,
+			baseUrl: serverEnv().WEB_URL,
+		}),
+		links: { baseUrl: serverEnv().WEB_URL, videoId },
+		context: { kind: "video", videoId },
+		python,
+	});
+	const tools = {
 		...(context.framesIndex?.frames.length
 			? { look_at: createLookAtTool(context.bucket, context.framesIndex) }
 			: {}),
 		...materialTools,
+		...artifactTools,
 	};
-	const tools = Object.keys(allTools).length > 0 ? allTools : undefined;
+	const [first, ...restInstructions] = context.instructions;
+	const instructions = first
+		? [
+				{
+					...first,
+					content: [
+						first.content,
+						ARTIFACT_INSTRUCTIONS,
+						RECORDING_IMAGE_REFS,
+						python ? PYTHON_INSTRUCTIONS : "",
+					]
+						.filter(Boolean)
+						.join("\n\n"),
+				},
+				...restInstructions,
+			]
+		: context.instructions;
 	const abortSignal = AbortSignal.any([
 		request.signal,
 		AbortSignal.timeout(ANSWER_TIMEOUT_MS),
@@ -121,21 +163,17 @@ export async function POST(
 		run: (selection) =>
 			streamText({
 				model: selection.model(),
-				instructions: context.instructions,
+				instructions,
 				messages: [
 					...parsed.history,
 					{ role: "user", content: parsed.question },
 				],
 				maxOutputTokens: ANSWER_MAX_OUTPUT_TOKENS,
 				abortSignal,
-				...(tools
-					? {
-							tools,
-							stopWhen: stepCountIs(MAX_STEPS),
-							...(selection.providerOptions
-								? { providerOptions: selection.providerOptions }
-								: {}),
-						}
+				tools,
+				stopWhen: stepCountIs(MAX_STEPS),
+				...(selection.providerOptions
+					? { providerOptions: selection.providerOptions }
 					: {}),
 				onFinish: ({ totalUsage, steps }) => {
 					console.log(
@@ -144,6 +182,9 @@ export async function POST(
 				},
 			}),
 		onDone: saveTurn,
+		onClose: () => {
+			void python?.close();
+		},
 		headers: { "X-Visual-Timeline": context.timelineState },
 	});
 

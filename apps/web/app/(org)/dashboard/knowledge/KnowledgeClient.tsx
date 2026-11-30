@@ -5,6 +5,12 @@ import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useEffect, useId, useRef, useState } from "react";
 import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
+import {
+	ARTIFACT_LINK,
+	ArtifactCard,
+	ExportAnswer,
+	visibleAnswer,
+} from "@/components/artifacts/ArtifactCard";
 import { resolveCitationHref } from "@/lib/knowledge/results";
 
 type SearchResult = {
@@ -74,6 +80,15 @@ function AnswerMarkdown({ content }: { content: string }) {
 				}
 				components={{
 					a: ({ href, children }) => {
+						const artifact = href?.match(ARTIFACT_LINK);
+						if (artifact?.[1]) {
+							return (
+								<ArtifactCard
+									id={artifact[1]}
+									label={typeof children === "string" ? children : undefined}
+								/>
+							);
+						}
 						if (href?.startsWith("cap://")) {
 							const resolved = resolveCitationHref(href);
 							return resolved ? (
@@ -313,9 +328,9 @@ function AskPanel() {
 				const { done, value } = await reader.read();
 				if (done) break;
 				answer += decoder.decode(value, { stream: true });
-				update(answer);
+				update(visibleAnswer(answer));
 			}
-			answer += decoder.decode();
+			answer = visibleAnswer(answer + decoder.decode());
 			update(answer || "No answer was returned.", !answer);
 		} catch {
 			if (controller.signal.aborted) return;
@@ -357,7 +372,7 @@ function AskPanel() {
 				</div>
 			) : (
 				<div className="space-y-4">
-					{turns.map((turn) =>
+					{turns.map((turn, index) =>
 						turn.role === "user" ? (
 							<div
 								key={turn.id}
@@ -370,10 +385,21 @@ function AskPanel() {
 								{turn.error ? (
 									<p className="text-sm text-red-500">{turn.content}</p>
 								) : turn.content ? (
-									<AnswerMarkdown content={turn.content} />
+									<>
+										<AnswerMarkdown content={turn.content} />
+										{(!streaming || index < turns.length - 1) && (
+											<ExportAnswer
+												markdown={turn.content}
+												title={(turns[index - 1]?.content ?? "Answer").slice(
+													0,
+													60,
+												)}
+											/>
+										)}
+									</>
 								) : (
 									<p className="text-sm animate-pulse text-gray-10">
-										Searching your meetings…
+										Searching your meetings… (making a file can take a minute)
 									</p>
 								)}
 							</div>

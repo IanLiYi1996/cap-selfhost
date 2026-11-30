@@ -1,7 +1,8 @@
 # 部署到你自己的 AWS 账号
 
 这份指南把这个仓库(Cap 的自建分支)部署到**你自己的** AWS 账号里。部署完你会得到一个只有登录用户能用的
-Cap 实例:录屏上传、播放、分享,Amazon Transcribe 自动转写字幕,Claude 生成总结和章节,以及基于视频内容的问答。
+Cap 实例:录屏上传、播放、分享,Amazon Transcribe 自动转写字幕(Instant 模式录制还有实时字幕和翻译),Claude 生成
+总结和章节,基于视频内容和会议材料的问答,以及 Dashboard → Knowledge 里的跨会议搜索与问答。
 
 日常运维、踩过的坑和设计理由见 [`design/notes/aws-deployment-runbook.md`](../design/notes/aws-deployment-runbook.md)
 (那份是写给已经部署好的实例的,命令里的 ID 是原作者账号的,不要照抄)。
@@ -12,20 +13,25 @@ Cap 实例:录屏上传、播放、分享,Amazon Transcribe 自动转写字幕,C
 
 - 一个你有管理员权限的 AWS 账号,区域固定为 **us-east-1**(写在 `lib/config.ts`;Bedrock 模型 ID 用的是
   `us.` 前缀的跨区推理配置,换区域需要改代码)。
-- 在 Bedrock 控制台的 **Model access** 里开通 **Claude Sonnet 5.5** 和 **Claude Opus 5.5**。没开通时视频照常可用,
-  只是总结和问答会失败;部署脚本会先检查并提醒。
+- 在 Bedrock 控制台的 **Model access** 里开通 **Claude Sonnet 5.5**、**Claude Opus 5.5** 和
+  **Amazon Nova 2 Multimodal Embeddings**。没开通时视频照常可用,只是总结、问答(Claude)或知识库搜索(Nova)
+  会失败;部署脚本会先逐个检查并提醒。
+- 用到的其他服务都在 us-east-1:Amazon Transcribe(含 Streaming)、Amazon Translate、S3 Vectors、
+  Amazon Bedrock AgentCore Code Interpreter(问答里的 run_python,CDK 会建一个无网络的沙箱)。
 
 **一台构建机**(Linux 或 macOS 都行,镜像统一构建成 x86_64)
 
 - Docker(在运行中)、Node 24+、[Bun](https://bun.sh) 1.4、AWS CLI v2、`openssl`、`python3`、`jq`、`curl`
-- 约 20 GB 空闲磁盘(Whisper 镜像约 2.6 GB,构建缓存更大)
+- 约 25 GB 空闲磁盘(Whisper 镜像约 3.3 GB,含渲染会议材料用的 LibreOffice;构建缓存更大)
 - AWS 凭证已配置好(`aws sts get-caller-identity` 能返回你的账号)
 
 **费用**(粗略估算,以账单为准)
 
 - 固定开销约 **$200/月起**:NAT 网关、Aurora Serverless v2 最小容量、两个常驻 Fargate 服务(web、media-server)、
   内部负载均衡,外加少量 CloudFront / S3 / Secrets Manager。
-- 按用量:Amazon Transcribe 约 $1.44/小时音频;Bedrock(总结用 Sonnet 5.5,问答用 Opus 5.5,画面理解用 Sonnet 5.5)。
+- 按用量:Amazon Transcribe 约 $1.44/小时音频(Instant 录制的实时字幕另计约 $1.44/小时);Bedrock(总结、画面理解、
+  材料逐页笔记用 Sonnet 5.5,问答用 Opus 5.5,知识库 embedding 用 Nova 2);Translate 按字符;S3 Vectors 按存储与查询。
+  一份 100 页的材料处理一次约 $0.5–1;跨会议问答每次约 $0.05–0.2。
 
 **许可证**:Cap 主体是 AGPLv3。公司内部使用没有问题;如果给公司以外的人用,需要向他们提供修改后的源代码。
 
@@ -77,17 +83,53 @@ aws cognito-idp admin-set-user-password --user-pool-id <pool-id> --username <邮
 
 `email_verified=true` 不能省:登录走的是通用 OIDC,它拒绝邮箱未验证的账号。
 
+**把同事加进同一个组织**(会议材料、知识库、组织内共享都以组织为单位):
+
+1. 先按上面的方法给同事建 Cognito 账号。
+2. 组织的 owner 或 admin 在 **Organization Settings → Members → Invite** 里填同事的邮箱,并**关掉"发送邮件"**——
+   这样会直接把这个邮箱加入组织(实例不能发邮件,开着这个选项只会留下一个待接受的邀请)。
+3. 同事第一次登录时会按邮箱自动关联到这个成员身份;如果他看到的是自己的个人组织,在左上角切换到团队组织。
+
+**权限一览**
+
+| 谁 | 能做什么 |
+|---|---|
+| 所有登录用户 | 看"公开"视频(这个实例上"公开" = 任何登录用户拿到链接都能看) |
+| 组织成员 | 看分享给组织/空间的视频;在 Knowledge 里检索自己能看的会议;给组织内的视频上传会议材料、删除**自己**上传的材料 |
+| 视频所有者 | 管理自己的视频;删除这个视频下的任何材料 |
+| 组织 owner / admin | 组织设置、成员管理;删除组织内任何视频下的材料;"为已有会议建立索引" |
+
+问答历史和知识库对话按人保存,别人看不到。
+
+**建议的组织设置**:如果组里录的内容需要按人隔离,在 Organization Settings 里把**新视频默认可见性**改成"私有",
+需要时再分享给组织或空间(默认是"公开",见上表)。
+
+**强制 MFA**(可选):把 `infra-aws/cdk.json` 里 context 的 `"requireMfa"` 改成 `true`,再跑一次
+`./infra-aws/scripts/deploy.sh --skip-images`。之后每个 Cognito 用户登录时都要绑定并使用 TOTP 动态码
+(Authenticator 一类的 App)。写在 `cdk.json` 里是为了以后每次部署都保持这个设置。接入公司 IdP 后,
+MFA 由 IdP 负责,这个开关只影响直接在 Cognito 建的账号。
+
+**接入公司身份系统(公司 SSO)**:应用的登录走通用 OIDC(`OIDC_ISSUER` / `OIDC_CLIENT_ID` / `OIDC_CLIENT_SECRET`),
+可以指向 Cognito,也可以直接指向公司的 OIDC IdP;两种方式都需要在 IdP 侧登记回调地址
+`<站点地址>/api/auth/callback/oidc`,并且 IdP 返回的 `email` 声明要是已验证的邮箱。准备好 issuer、client ID、
+client secret 后再接入(需要改 CDK,暂未内置)。
+
 **录屏客户端**
 
 - 桌面端 Cap:在设置里把 **Cap Server URL** 改成你的站点地址(设置项已确认存在;登录流程在这个分支上还没有实测过)。
 - Chrome 插件:从 Chrome 商店安装官方插件,在插件选项里把 Cap URL 改成你的站点地址。
-- iOS App:**不支持**。商店版的服务器地址写死在 App 里(cap.so)。手机上直接用浏览器打开分享页即可。
+- iOS App:商店版只连 cap.so。可以**自己编译签名**指向你的站点(需要 Mac + Xcode 和 Apple 开发者账号),
+  登录页会出现"Continue with SSO";步骤见 [`apps/mobile-ios/README.md`](../apps/mobile-ios/README.md) 的
+  "Build for your own Cap server"。问答、会议材料、知识库在 App 里没有,用浏览器打开分享页即可。
 
 **行为说明**
 
 - 所有视频都**必须登录**才能看(`CAP_REQUIRE_SIGN_IN_TO_VIEW`),包括设成"公开"的视频;链接预览只显示锁图。
 - 邮件不会发出(没有配置发信服务),所以邮箱验证码登录、评论通知、邀请邮件都不可用。
 - 每个视频第一次被提问时会生成一次"画面时间线"(抽关键帧 + Sonnet 描述),1 小时录制约 $0.1–0.3。
+- 新会议会自动进入知识库;部署前就有的会议,由组织 owner/admin 在 Dashboard → Knowledge 页面底部点
+  "Index existing meetings" 补建一次。
+- 实时字幕只对桌面端 **Instant 模式**的录制生效;录完后仍会跑一次批量转写(带说话人)。
 
 ## 四、日常更新
 
@@ -108,6 +150,8 @@ git pull
 |---|---|
 | 站点所有请求 504 | 部署时漏了 CloudFront 安全组。用脚本部署不会发生;手动 `cdk deploy` 时必须带 `-c cfVpcOriginSgId=<id>` |
 | 视频能播,但没有总结 / 问答报错 | Bedrock 模型没开通,见前提 |
+| Knowledge 搜不到东西 | 先确认点过 "Index existing meetings";再看 cap-web 日志里的 `[knowledge]`;Nova 2 Embeddings 没开通时会报错 |
+| 会议材料一直显示 Reading pages… | 渲染跑在按需的 Whisper 任务里,看 Whisper 日志组的 `rendered N of M pages` 和 cap-web 日志的 `[materials]` |
 | web 镜像构建突然报 postcss / `__turbopack_context__` 错误 | 构建缓存损坏:`docker builder prune -af` 后重跑 |
 | 登录后提示邮箱未验证 | 用户缺少 `email_verified=true`,用 `admin-update-user-attributes` 补上 |
 | 转写一直不出 | 看 cap-web 日志里的 `[transcribe]` / `[aws-transcribe]`;在分享页点 Retry Transcription |

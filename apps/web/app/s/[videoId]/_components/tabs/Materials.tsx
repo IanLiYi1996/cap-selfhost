@@ -15,6 +15,7 @@ export type Material = {
 	status: "processing" | "ready" | "failed";
 	pageCount: number | null;
 	hasImages: boolean;
+	canDelete: boolean;
 };
 
 type MaterialPageView = {
@@ -110,7 +111,6 @@ function StatusNote({ material }: { material: Material }) {
 function MaterialDetail({
 	videoId,
 	material,
-	canManage,
 	busy,
 	initialPage,
 	onBack,
@@ -118,7 +118,6 @@ function MaterialDetail({
 }: {
 	videoId: string;
 	material: Material;
-	canManage: boolean;
 	busy: boolean;
 	initialPage?: number;
 	onBack: () => void;
@@ -175,7 +174,7 @@ function MaterialDetail({
 					>
 						Download original
 					</a>
-					{canManage && (
+					{material.canDelete && (
 						<button
 							type="button"
 							onClick={() => onRemove(material)}
@@ -339,7 +338,6 @@ export function Materials({
 			<MaterialDetail
 				videoId={videoId}
 				material={selected}
-				canManage={canManage}
 				busy={busy}
 				initialPage={
 					selected.id === initialMaterialId ? initialPage : undefined

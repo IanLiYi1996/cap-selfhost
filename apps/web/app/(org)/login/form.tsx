@@ -88,6 +88,7 @@ export function LoginForm() {
 	const passkeySignInPending = useRef(false);
 	const mobileAppleSignInStarted = useRef(false);
 	const mobileGoogleSignInStarted = useRef(false);
+	const mobileOidcSignInStarted = useRef(false);
 	const workosSignInStarted = useRef(false);
 	const workosSignInPending = useRef(false);
 	const loginFormMounted = useRef(false);
@@ -380,6 +381,13 @@ export function LoginForm() {
 			return;
 		}
 
+		if (searchParams?.get("mobileProvider") === "oidc") {
+			if (mobileOidcSignInStarted.current) return;
+			mobileOidcSignInStarted.current = true;
+			handleOidcSignIn();
+			return;
+		}
+
 		if (searchParams?.get("error")) return;
 		const organizationId = searchParams?.get("organizationId");
 		const connectionId = searchParams?.get("connection_id");
@@ -396,7 +404,13 @@ export function LoginForm() {
 		workosSignInStarted.current = true;
 		setSsoIdentifier(organizationId ?? "");
 		handleWorkosSignIn(organizationId ?? "", connectionId ?? undefined);
-	}, [handleAppleSignIn, handleGoogleSignIn, handleWorkosSignIn, searchParams]);
+	}, [
+		handleAppleSignIn,
+		handleGoogleSignIn,
+		handleOidcSignIn,
+		handleWorkosSignIn,
+		searchParams,
+	]);
 
 	const handleOrganizationLookup = (e: React.FormEvent) => {
 		e.preventDefault();

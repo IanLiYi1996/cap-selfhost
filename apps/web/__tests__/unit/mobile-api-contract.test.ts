@@ -118,11 +118,39 @@ describe("mobile API contract schemas", () => {
 			appleAuthAvailable: true,
 			googleAuthAvailable: true,
 			workosAuthAvailable: false,
+			oidcAuthAvailable: true,
+			oidcName: "Company SSO",
+			emailAuthAvailable: false,
 		});
 
 		expect(decoded.appleAuthAvailable).toBe(true);
 		expect(decoded.googleAuthAvailable).toBe(true);
 		expect(decoded.workosAuthAvailable).toBe(false);
+		expect(decoded.oidcAuthAvailable).toBe(true);
+		expect(decoded.oidcName).toBe("Company SSO");
+		expect(decoded.emailAuthAvailable).toBe(false);
+	});
+
+	it("sends a self-hosted OIDC sign-in through the login page and back", () => {
+		const params = Schema.decodeUnknownSync(Mobile.MobileSessionRequestParams)({
+			provider: "oidc",
+			redirectUri: "cap://auth",
+		});
+		expect(params.provider).toBe("oidc");
+
+		const loginRedirectUrl = Mobile.createMobileSessionLoginRedirectUrl({
+			deploymentOrigin: "https://cap.example.com",
+			requestUrl:
+				"/api/mobile/session/request?provider=oidc&redirectUri=cap%3A%2F%2Fauth",
+			provider: "oidc",
+		});
+		const continuationUrl = new URL(
+			loginRedirectUrl.searchParams.get("next") ?? "",
+		);
+		expect(loginRedirectUrl.pathname).toBe("/login");
+		expect(loginRedirectUrl.searchParams.get("mobileProvider")).toBe("oidc");
+		expect(continuationUrl.pathname).toBe("/api/mobile/session/request");
+		expect(continuationUrl.searchParams.get("redirectUri")).toBe("cap://auth");
 	});
 
 	it("decodes mobile profile and profile image updates", () => {

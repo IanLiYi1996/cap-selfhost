@@ -91,6 +91,12 @@ function createServerEnv() {
 			/// Generic OIDC
 			OIDC_ISSUER: z.string().optional(),
 			OIDC_CLIENT_ID: z.string().optional(),
+			OIDC_IDENTITY_PROVIDER: z
+				.string()
+				.optional()
+				.describe(
+					"With a brokering issuer such as Cognito: the upstream identity provider to sign in with directly (sent as identity_provider)",
+				),
 			OIDC_CLIENT_SECRET: z.string().optional(),
 			OIDC_NAME: z.string().optional(),
 
@@ -297,6 +303,12 @@ function createServerEnv() {
 				.optional()
 				.describe(
 					"Comma-separated Amazon Transcribe language codes to identify between, eg. zh-CN,en-US",
+				),
+			CODE_INTERPRETER_ID: z
+				.string()
+				.optional()
+				.describe(
+					"Amazon Bedrock AgentCore Code Interpreter (SANDBOX network mode) that Q&A runs Python in for charts and data files; unset hides run_python",
 				),
 			KNOWLEDGE_VECTOR_BUCKET: z
 				.string()

@@ -33,6 +33,7 @@ import {
 import { DrizzleAdapter } from "./drizzle-adapter.ts";
 import { signInTimestamp } from "./fresh-sign-in.ts";
 import { GoogleOneTapProvider } from "./google-one-tap.ts";
+import { isTrustedOidcEmail } from "./oidc-email.ts";
 import { verifyPasskeySignIn } from "./passkeys.ts";
 import {
 	provisionSsoMembership,
@@ -125,6 +126,8 @@ type OidcClaims = {
 	sub: string;
 	email?: string;
 	email_verified?: boolean;
+	/** Set by brokers such as Cognito for federated sign-ins. */
+	identities?: unknown;
 	name?: string;
 	preferred_username?: string;
 	picture?: string;
@@ -186,7 +189,18 @@ export const authOptions = (ssoContext?: SsoAuthContext): NextAuthOptions => {
 								clientSecret: oidcClientSecret,
 								idToken: true,
 								checks: ["state" as const, "pkce" as const],
-								authorization: { params: { scope: "openid email profile" } },
+								authorization: {
+									params: {
+										scope: "openid email profile",
+										// A broker such as Cognito skips its own sign-in page and
+										// goes straight to this upstream identity provider.
+										...(serverEnv().OIDC_IDENTITY_PROVIDER
+											? {
+													identity_provider: serverEnv().OIDC_IDENTITY_PROVIDER,
+												}
+											: {}),
+									},
+								},
 								// Linking is gated on a verified email in the signIn callback,
 								// because a generic issuer is not known to verify addresses.
 								allowDangerousEmailAccountLinking: true,
@@ -423,7 +437,10 @@ export const authOptions = (ssoContext?: SsoAuthContext): NextAuthOptions => {
 			async signIn({ user, email, credentials, account, profile }) {
 				if (account?.provider === OIDC_PROVIDER_ID) {
 					const claims = profile as OidcClaims | undefined;
-					if (!claims?.email || claims.email_verified !== true) {
+					if (
+						!claims ||
+						!isTrustedOidcEmail(claims, serverEnv().OIDC_IDENTITY_PROVIDER)
+					) {
 						return "/login?error=OidcEmailUnverified";
 					}
 				}

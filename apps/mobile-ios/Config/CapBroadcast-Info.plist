@@ -4,8 +4,10 @@
 <dict>
 	<key>CapAPIBaseURL</key>
 	<string>$(CAP_API_BASE_URL)</string>
+	<key>CapAppGroup</key>
+	<string>group.$(CAP_BUNDLE_ID_PREFIX)</string>
 	<key>CapKeychainGroup</key>
-	<string>$(AppIdentifierPrefix)so.cap.mobile</string>
+	<string>$(AppIdentifierPrefix)$(CAP_BUNDLE_ID_PREFIX)</string>
 	<key>NSExtension</key>
 	<dict>
 		<key>NSExtensionPointIdentifier</key>

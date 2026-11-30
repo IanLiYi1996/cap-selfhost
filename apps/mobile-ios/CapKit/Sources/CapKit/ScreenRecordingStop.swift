@@ -45,7 +45,11 @@ public enum ScreenRecordingStop {
 }
 
 public enum ScreenRecordingStore {
-    public static let groupIdentifier = "group.so.cap.mobile"
+    /// The app group the app and its broadcast extension share. Both
+    /// Info.plists carry it, so a build signed for another team (another
+    /// CAP_BUNDLE_ID_PREFIX) uses its own group.
+    public static let groupIdentifier =
+        Bundle.main.object(forInfoDictionaryKey: "CapAppGroup") as? String ?? "group.so.cap.mobile"
     public static let handOffNotification = "so.cap.mobile.broadcast.handed-off"
 
     public static var root: URL? {

@@ -58,6 +58,8 @@ const nextConfig = {
 		"/api/settings/billing/baa/download": ["./lib/baa/*.pdf"],
 		"/docs-markdown/**": ["./content/docs/**/*.mdx"],
 		"/api/developer/mcp": ["./content/docs/api/*.mdx"],
+		"/api/videos/[videoId]/ask": ["./lib/artifacts/fonts/*.otf"],
+		"/api/knowledge/ask": ["./lib/artifacts/fonts/*.otf"],
 		"/infra/llms.txt": ["./content/docs/api/*.mdx"],
 		"/infra/llms-full.txt": ["./content/docs/api/*.mdx"],
 	},

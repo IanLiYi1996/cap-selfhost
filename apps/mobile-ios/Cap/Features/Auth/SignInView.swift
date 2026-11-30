@@ -115,48 +115,54 @@ private struct StartPanel: View {
     @FocusState private var emailFocused: Bool
     @Environment(\.colorScheme) private var colorScheme
 
+    private var hasProviders: Bool {
+        model.config.appleAuthAvailable || model.config.googleAuthAvailable || model.config.oidcAuthAvailable
+    }
+
     var body: some View {
         VStack(spacing: 14) {
             if let notice = app.signedOutNotice, model.errorMessage == nil {
                 ErrorText(notice)
             }
 
-            TextField("you@company.com", text: $model.email)
-                .textContentType(.username)
-                .keyboardType(.emailAddress)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .submitLabel(.continue)
-                .focused($emailFocused)
-                .onSubmit { Task { await model.sendCode() } }
-                .padding(.horizontal, 18)
-                .frame(height: 52)
-                .background(Color(.secondarySystemBackground), in: .capsule)
-                .overlay(Capsule().strokeBorder(emailFocused ? Color.primary.opacity(0.25) : .clear, lineWidth: 1))
-                .animation(.snappy(duration: 0.15), value: emailFocused)
-                .accessibilityLabel("Email address")
+            if model.config.emailAuthAvailable {
+                TextField("you@company.com", text: $model.email)
+                    .textContentType(.username)
+                    .keyboardType(.emailAddress)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .submitLabel(.continue)
+                    .focused($emailFocused)
+                    .onSubmit { Task { await model.sendCode() } }
+                    .padding(.horizontal, 18)
+                    .frame(height: 52)
+                    .background(Color(.secondarySystemBackground), in: .capsule)
+                    .overlay(Capsule().strokeBorder(emailFocused ? Color.primary.opacity(0.25) : .clear, lineWidth: 1))
+                    .animation(.snappy(duration: 0.15), value: emailFocused)
+                    .accessibilityLabel("Email address")
 
-            Button {
-                emailFocused = false
-                Task { await model.sendCode() }
-            } label: {
-                HStack(spacing: 8) {
-                    if model.activity == .email {
-                        ProgressView().tint(Color(.systemBackground))
-                    } else {
-                        Image(systemName: "envelope.fill")
+                Button {
+                    emailFocused = false
+                    Task { await model.sendCode() }
+                } label: {
+                    HStack(spacing: 8) {
+                        if model.activity == .email {
+                            ProgressView().tint(Color(.systemBackground))
+                        } else {
+                            Image(systemName: "envelope.fill")
+                        }
+                        Text("Continue with email")
                     }
-                    Text("Continue with email")
                 }
+                .buttonStyle(InkButtonStyle())
+                .disabled(!model.canSubmitEmail)
             }
-            .buttonStyle(InkButtonStyle())
-            .disabled(!model.canSubmitEmail)
 
             if let error = model.errorMessage {
                 ErrorText(error)
             }
 
-            if model.config.appleAuthAvailable || model.config.googleAuthAvailable {
+            if model.config.emailAuthAvailable && hasProviders {
                 HStack {
                     VStack { Divider() }
                     Text("or").font(.footnote).foregroundStyle(.secondary)
@@ -164,6 +170,14 @@ private struct StartPanel: View {
                 }
                 .padding(.vertical, 2)
                 .accessibilityHidden(true)
+            }
+
+            if model.config.oidcAuthAvailable {
+                ProviderButton(title: "Continue with \(model.config.oidcName)", isLoading: model.activity == .provider("oidc")) {
+                    Image(systemName: "person.badge.key.fill")
+                        .font(.system(size: 17, weight: .semibold))
+                } action: { onProvider("oidc") }
+                .disabled(model.activity != nil)
             }
 
             if model.config.appleAuthAvailable {

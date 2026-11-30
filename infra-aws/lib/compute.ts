@@ -1,4 +1,5 @@
 import * as cdk from "aws-cdk-lib";
+import * as agentcore from "aws-cdk-lib/aws-bedrockagentcore";
 import * as ec2 from "aws-cdk-lib/aws-ec2";
 import type * as ecr from "aws-cdk-lib/aws-ecr";
 import * as ecs from "aws-cdk-lib/aws-ecs";
@@ -146,6 +147,29 @@ export class Compute extends Construct {
 			}),
 		);
 
+		// run_python in Q&A: a Code Interpreter with no network and no execution
+		// role, so code sees only the data the app passes it.
+		const codeInterpreter = new agentcore.CfnCodeInterpreterCustom(
+			this,
+			"CodeInterpreter",
+			{
+				name: `${cdk.Stack.of(this).stackName.replace(/[^A-Za-z0-9]/g, "")}_python`,
+				description: "Cap Q&A run_python sandbox",
+				networkConfiguration: { networkMode: "SANDBOX" },
+			},
+		);
+		this.taskRole.addToPolicy(
+			new iam.PolicyStatement({
+				actions: [
+					"bedrock-agentcore:StartCodeInterpreterSession",
+					"bedrock-agentcore:InvokeCodeInterpreter",
+					"bedrock-agentcore:StopCodeInterpreterSession",
+					"bedrock-agentcore:GetCodeInterpreterSession",
+				],
+				resources: [codeInterpreter.attrCodeInterpreterArn],
+			}),
+		);
+
 		const webSecurityGroup = new ec2.SecurityGroup(this, "WebSg", {
 			vpc: props.vpc,
 			allowAllOutbound: true,
@@ -204,6 +228,12 @@ export class Compute extends Construct {
 				MEDIA_SERVER_WEBHOOK_URL: `http://cap-web:${WEB_PORT}`,
 				OIDC_ISSUER: props.auth.issuer,
 				OIDC_CLIENT_ID: props.auth.client.userPoolClientId,
+				...(props.auth.identityProvider
+					? {
+							OIDC_IDENTITY_PROVIDER: props.auth.identityProvider,
+							OIDC_NAME: props.auth.identityProvider,
+						}
+					: {}),
 				CAP_REQUIRE_SIGN_IN_TO_VIEW: "true",
 				// The Chrome Web Store build of the Cap extension. Extension sign-in
 				// returns 400 for every other id, and for all ids when unset.
@@ -214,6 +244,7 @@ export class Compute extends Construct {
 				LIVE_TRANSCRIBE_ASR: "aws-transcribe",
 				LIVE_TRANSLATE_BACKEND: "aws-translate",
 				KNOWLEDGE_VECTOR_BUCKET: props.storage.vectorBucketName,
+				CODE_INTERPRETER_ID: codeInterpreter.attrCodeInterpreterId,
 				AI_PROVIDER: "bedrock",
 				BEDROCK_REGION: cdk.Stack.of(this).region,
 			},

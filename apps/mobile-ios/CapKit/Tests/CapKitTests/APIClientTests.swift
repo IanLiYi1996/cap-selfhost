@@ -230,6 +230,34 @@ func bodyJSON(_ request: URLRequest) throws -> [String: Any] {
         #expect(components.queryItems?.contains(where: { $0.name == "organizationId" }) == false)
     }
 
+    @Test func authConfigReportsSelfHostedSignIn() async throws {
+        let (api, _) = makeAPI { _ in
+            (200, Data(#"{"appleAuthAvailable":false,"googleAuthAvailable":false,"workosAuthAvailable":false,"oidcAuthAvailable":true,"oidcName":"Company SSO","emailAuthAvailable":false}"#.utf8))
+        }
+        let config = try await api.authConfig()
+        #expect(config.oidcAuthAvailable)
+        #expect(config.oidcName == "Company SSO")
+        #expect(config.emailAuthAvailable == false)
+    }
+
+    @Test func authConfigFromOlderServersOffersEmailAndNoOIDC() async throws {
+        let (api, _) = makeAPI { _ in
+            (200, Data(#"{"appleAuthAvailable":true,"googleAuthAvailable":false,"workosAuthAvailable":true,"oidcName":"  "}"#.utf8))
+        }
+        let config = try await api.authConfig()
+        #expect(config.oidcAuthAvailable == false)
+        #expect(config.oidcName == "SSO")
+        #expect(config.emailAuthAvailable)
+    }
+
+    @Test func sessionRequestURLForOIDC() throws {
+        let (api, _) = makeAPI { _ in (200, Data()) }
+        let url = api.sessionRequestURL(provider: "oidc")
+        let components = try #require(URLComponents(url: url, resolvingAgainstBaseURL: false))
+        #expect(components.queryItems?.first(where: { $0.name == "provider" })?.value == "oidc")
+        #expect(components.queryItems?.first(where: { $0.name == "redirectUri" })?.value == "cap://auth")
+    }
+
     @Test func authorizationHeaderOnlyForCapOrigin() {
         let (api, _) = makeAPI { _ in (200, Data()) }
         #expect(api.authorizationHeader(for: URL(string: "https://cap.so/api/mobile/caps/x/thumbnail")!) != nil)

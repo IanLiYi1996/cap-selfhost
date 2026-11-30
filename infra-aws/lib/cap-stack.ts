@@ -1,6 +1,6 @@
 import * as cdk from "aws-cdk-lib";
 import type { Construct } from "constructs";
-import { Auth } from "./auth.js";
+import { Auth, federationFromContext } from "./auth.js";
 import { Compute } from "./compute.js";
 import { Database } from "./database.js";
 import { FrontDoor } from "./frontdoor.js";
@@ -30,6 +30,8 @@ export class CapStack extends cdk.Stack {
 		const auth = new Auth(this, "Auth", {
 			appUrl: frontDoor.appUrl,
 			domainPrefix: `cap-${cdk.Stack.of(this).account}`,
+			requireMfa: String(this.node.tryGetContext("requireMfa")) === "true",
+			federation: federationFromContext(this.node),
 		});
 
 		const compute = new Compute(this, "Compute", {

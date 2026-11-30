@@ -4,6 +4,7 @@ import type { Video } from "@cap/web-domain";
 import type { NextRequest } from "next/server";
 import { start } from "workflow/api";
 import { queueKnowledgeIndex } from "@/lib/knowledge/queue";
+import { canDeleteMaterial } from "@/lib/video-materials/manifest";
 import {
 	listMaterials,
 	loadMaterialsAccess,
@@ -43,6 +44,7 @@ export async function GET(
 				status: material.status ?? "ready",
 				pageCount: material.pageCount ?? null,
 				hasImages: material.hasImages ?? false,
+				canDelete: canDeleteMaterial(access, material),
 			})),
 		},
 		{ headers: { "Cache-Control": "no-store" } },

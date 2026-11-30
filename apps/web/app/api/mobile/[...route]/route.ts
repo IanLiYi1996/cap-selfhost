@@ -3690,6 +3690,13 @@ const ApiLive = HttpApiBuilder.api(Mobile.MobileApiContract).pipe(
 							workosAuthAvailable: Boolean(
 								serverEnv().WORKOS_CLIENT_ID && serverEnv().WORKOS_API_KEY,
 							),
+							oidcAuthAvailable: Boolean(
+								serverEnv().OIDC_ISSUER &&
+									serverEnv().OIDC_CLIENT_ID &&
+									serverEnv().OIDC_CLIENT_SECRET,
+							),
+							oidcName: serverEnv().OIDC_NAME || "SSO",
+							emailAuthAvailable: getEmailDeliveryStatus().configured,
 						}),
 					)
 					.handle("requestSession", ({ request, urlParams }) =>

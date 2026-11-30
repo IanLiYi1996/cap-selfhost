@@ -4,11 +4,11 @@
 <dict>
 	<key>com.apple.security.application-groups</key>
 	<array>
-		<string>group.so.cap.mobile</string>
+		<string>group.$(CAP_BUNDLE_ID_PREFIX)</string>
 	</array>
 	<key>keychain-access-groups</key>
 	<array>
-		<string>$(AppIdentifierPrefix)so.cap.mobile</string>
+		<string>$(AppIdentifierPrefix)$(CAP_BUNDLE_ID_PREFIX)</string>
 	</array>
 </dict>
 </plist>

@@ -100,7 +100,7 @@ export const createMobileSessionLoginRedirectUrl = ({
 }: {
 	deploymentOrigin: string;
 	requestUrl: string;
-	provider?: "apple" | "google" | "workos";
+	provider?: "apple" | "google" | "workos" | "oidc";
 	organizationId?: string;
 }) => {
 	const canonicalOrigin = new URL(deploymentOrigin).origin;
@@ -116,7 +116,7 @@ export const createMobileSessionLoginRedirectUrl = ({
 	const loginRedirectUrl = new URL("/login", canonicalOrigin);
 	loginRedirectUrl.searchParams.set("next", continuationUrl.toString());
 
-	if (provider === "apple" || provider === "google") {
+	if (provider === "apple" || provider === "google" || provider === "oidc") {
 		loginRedirectUrl.searchParams.set("mobileProvider", provider);
 	} else if (provider === "workos") {
 		loginRedirectUrl.searchParams.set("mobileProvider", "workos");
@@ -150,11 +150,19 @@ export const MobileAuthConfigResponse = Schema.Struct({
 	appleAuthAvailable: Schema.Boolean,
 	googleAuthAvailable: Schema.Boolean,
 	workosAuthAvailable: Schema.Boolean,
+	/** Sign-in through the instance's own OpenID Connect provider, in the
+	 * browser; `oidcName` is what its button says. */
+	oidcAuthAvailable: Schema.Boolean,
+	oidcName: Schema.String,
+	/** Whether the instance can send sign-in codes by email at all. */
+	emailAuthAvailable: Schema.Boolean,
 });
 
 export const MobileSessionRequestParams = Schema.Struct({
 	redirectUri: Schema.optional(MobileAuthRedirectUri),
-	provider: Schema.optional(Schema.Literal("apple", "google", "workos")),
+	provider: Schema.optional(
+		Schema.Literal("apple", "google", "workos", "oidc"),
+	),
 	organizationId: Schema.optional(Schema.String),
 });
 

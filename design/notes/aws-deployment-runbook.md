@@ -287,8 +287,8 @@ Whisper 日志组里 `wrote N frames (K keyframes)`。
 
 ### 会议材料与问答历史
 
-分享页右侧的 **Materials** 标签:视频所有者和**视频所属组织的成员**可以上传/删除,能看视频的人都能
-查看和下载。代码在 `apps/web/lib/video-materials/`、`app/api/videos/[videoId]/materials/`、
+分享页右侧的 **Materials** 标签:视频所有者和**视频所属组织的成员**可以上传;删除只限**上传者本人**(且仍在组织里)、
+视频所有者和组织 owner/admin(`canDeleteMaterial`);能看视频的人都能查看和下载。代码在 `apps/web/lib/video-materials/`、`app/api/videos/[videoId]/materials/`、
 `workflows/material-processing.ts`。设计见 `design/superpowers/specs/2026-11-27-meeting-knowledge-design.md`。
 
 - 格式:PDF、docx、pptx、xlsx、html/htm、md、txt、csv、tsv、json。单个 25 MB,每个视频 100 个。
@@ -331,6 +331,29 @@ Whisper 日志组里 `wrote N frames (K keyframes)`。
   `knowledge/<orgId>/history/<userId>.v1.json`。
 - 排查日志:`[knowledge] <video>: N chunks, E embedded, R removed, F failed`、`[knowledge-qa] … steps, usage`。
 - 关掉:去掉 cap-web 的 `KNOWLEDGE_VECTOR_BUCKET`。
+
+## 问答生成文件(Markdown / Word / PPT / Excel)与 run_python
+
+两个问答入口(视频的 Ask、Dashboard → Knowledge)都能生成文件。代码在 `apps/web/lib/artifacts/`、
+`app/api/artifacts/`、`workflows/artifact-preview.ts`、`components/artifacts/ArtifactCard.tsx`。
+
+- **create_document**:模型只填结构(Markdown 正文、幻灯片列表、表格),服务端用 `docx` / `pptxgenjs` /
+  `exceljs` 渲染,版式统一(16:9、微软雅黑、主色 #2563EB)。幻灯片可以嵌入关键帧(`frame@<秒>`)、材料页
+  (`material:<文件名>#<页>`)、知识库结果图片(`S1R3`)和 run_python 画的图(`python:<文件名>`);
+  引用的时间戳和 `cap://` 链接在文件里变成分享页的绝对链接,PPT 里的出处写进演讲者备注。
+  `read_document` + `basedOn` 用来改稿,每次是一个新版本。
+- **run_python**:AgentCore Code Interpreter(CDK 建,`SANDBOX` 网络模式、没有执行角色),没有网络也没有
+  AWS 凭证,只能处理工具传进去的数据。每个回答最多 6 次;预装 pandas / matplotlib / python-pptx /
+  python-docx / openpyxl 等。沙箱里没有中文字体,每次会话开始时上传 `lib/artifacts/fonts/` 里的
+  Noto Sans SC 子集(3 MB,GB2312 + 拉丁,OFL)。`output/` 里的 PNG 变成图片 ref,Office/PDF/CSV 变成可下载文件。
+- **存储**:`artifacts/<userId>/<id>/`(meta.json、spec.json、`file.<扩展名>`、`preview/`),在用户自己的默认桶里;
+  key 由登录用户推出,别人拿到 id 也取不到。下载一律带 `attachment` 的签名 URL。
+- **预览**:PPT 和 Word 生成后用 whisper 任务的 `render-pages` 渲染缩略图(和会议材料同一套),约 1–2 分钟。
+- **导出按钮**:每条回答下面的 "Export Markdown / Word" 不再调用模型,直接把这条回答转成文件。
+- **流式输出**:`lib/ai/stream-answer.ts` 在模型开始调用工具时就开始响应,工具跑着时每 15 秒发一个零宽空格
+  (`\u200b`),否则生成文件超过 60 秒会被 CloudFront 的读超时断开;前端显示和保存历史时都会去掉它。
+- 排查日志:`[artifacts] <user> pptx <id> (N bytes, M parts)`、`[artifacts] run_python failed`、
+  `[artifacts] render failed`。关掉 run_python:去掉 cap-web 的 `CODE_INTERPRETER_ID`。
 
 ## 实时字幕与翻译(Instant 模式录制)
 

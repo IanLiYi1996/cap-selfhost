@@ -4,13 +4,15 @@
 <dict>
 	<key>CapAPIBaseURL</key>
 	<string>$(CAP_API_BASE_URL)</string>
+	<key>CapAppGroup</key>
+	<string>group.$(CAP_BUNDLE_ID_PREFIX)</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
 			<key>CFBundleTypeRole</key>
 			<string>Viewer</string>
 			<key>CFBundleURLName</key>
-			<string>so.cap.mobile</string>
+			<string>$(CAP_BUNDLE_ID_PREFIX)</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>cap</string>

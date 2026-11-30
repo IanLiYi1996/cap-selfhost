@@ -66,6 +66,37 @@ describe("Compute", () => {
 		expect(env?.Value).toBe("teststack-knowledge");
 	});
 
+	it("run_python 用的 Code Interpreter 没有网络，权限只限这一个", () => {
+		template.hasResourceProperties(
+			"AWS::BedrockAgentCore::CodeInterpreterCustom",
+			{
+				NetworkConfiguration: { NetworkMode: "SANDBOX" },
+			},
+		);
+		const interpreter = template.findResources(
+			"AWS::BedrockAgentCore::CodeInterpreterCustom",
+		);
+		expect(
+			Object.values(interpreter)[0]?.Properties.ExecutionRoleArn,
+		).toBeUndefined();
+		const statements = Object.values(
+			template.findResources("AWS::IAM::Policy"),
+		).flatMap(
+			(policy) =>
+				(policy.Properties.PolicyDocument.Statement ?? []) as {
+					Action: string | string[];
+					Resource: unknown;
+				}[],
+		);
+		const sandbox = statements.filter((statement) =>
+			[statement.Action]
+				.flat()
+				.some((action) => action.startsWith("bedrock-agentcore:")),
+		);
+		expect(sandbox).toHaveLength(1);
+		expect([sandbox[0]?.Resource].flat()).not.toContain("*");
+	});
+
 	it("S3_PATH_STYLE 为 false（默认 true 是给 MinIO 的）", () => {
 		const env = taskDefs()
 			.flatMap(
