@@ -473,6 +473,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CAP_API_BASE_URL = "";
+				CAP_APS_ENVIRONMENT = development;
 				CAP_BUNDLE_ID_PREFIX = com.capselfhost.app;
 				DEVELOPMENT_TEAM = BUA6W9H7T3;
 				ALWAYS_SEARCH_USER_PATHS = NO;
@@ -510,6 +511,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CAP_API_BASE_URL = "";
+				CAP_APS_ENVIRONMENT = development;
 				CAP_BUNDLE_ID_PREFIX = com.capselfhost.app;
 				DEVELOPMENT_TEAM = BUA6W9H7T3;
 				ALWAYS_SEARCH_USER_PATHS = NO;

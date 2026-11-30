@@ -68,6 +68,35 @@ jobs:
           echo "build=$(node apps/mobile-ios/scripts/testflight.mjs next-build)" >> "$GITHUB_OUTPUT"
           echo "marketing=$(sed -nE 's/.*MARKETING_VERSION = ([0-9.]+);.*/\1/p' apps/mobile-ios/Cap.xcodeproj/project.pbxproj | head -1)" >> "$GITHUB_OUTPUT"
 
+      - name: Install signing certificate
+        env:
+          IOS_DIST_P12: ${{ secrets.IOS_DIST_P12 }}
+          IOS_DIST_P12_PASSWORD: ${{ secrets.IOS_DIST_P12_PASSWORD }}
+        run: |
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          password="$(uuidgen)"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          printf '%s' "$IOS_DIST_P12" | base64 --decode > "$RUNNER_TEMP/distribution.p12"
+          security import "$RUNNER_TEMP/distribution.p12" -P "$IOS_DIST_P12_PASSWORD" -A -t cert -f pkcs12 -k "$keychain"
+          rm "$RUNNER_TEMP/distribution.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          security find-identity -v -p codesigning "$keychain"
+          echo "SIGNING_KEYCHAIN=$keychain" >> "$GITHUB_ENV"
+
+      - name: Install provisioning profiles
+        env:
+          CAP_DIST_CERT_ID: ${{ secrets.IOS_DIST_CERT_ID }}
+        run: |
+          node apps/mobile-ios/scripts/testflight.mjs profiles "$RUNNER_TEMP/profiles"
+          for dir in "$HOME/Library/MobileDevice/Provisioning Profiles" "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"; do
+            mkdir -p "$dir"
+            cp "$RUNNER_TEMP"/profiles/*.mobileprovision "$dir/"
+          done
+          node -e 'for (const p of require(process.argv[1])) console.log(`CAP_PROFILE_${p.target}=${p.uuid}`)' "$RUNNER_TEMP/profiles/profiles.json" >> "$GITHUB_ENV"
+
       - name: Archive
         working-directory: apps/mobile-ios
         run: |
@@ -76,17 +105,22 @@ jobs:
             -project Cap.xcodeproj -scheme Cap -configuration Release \
             -destination "generic/platform=iOS" \
             -archivePath "$RUNNER_TEMP/Cap.xcarchive" \
-            -allowProvisioningUpdates \
-            -authenticationKeyPath "$APPSTORE_KEY_PATH" \
-            -authenticationKeyID "$APPSTORE_KEY_ID" \
-            -authenticationKeyIssuerID "$APPSTORE_ISSUER_ID" \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY="Apple Distribution" \
+            DEVELOPMENT_TEAM="$CAP_TEAM_ID" \
+            'PROVISIONING_PROFILE_SPECIFIER=$(CAP_PROFILE_$(TARGET_NAME))' \
+            CAP_PROFILE_Cap="$CAP_PROFILE_Cap" \
+            CAP_PROFILE_CapBroadcast="$CAP_PROFILE_CapBroadcast" \
+            CAP_PROFILE_CapWidgets="$CAP_PROFILE_CapWidgets" \
+            OTHER_CODE_SIGN_FLAGS="--keychain $SIGNING_KEYCHAIN" \
+            CAP_APS_ENVIRONMENT=production \
             CAP_API_BASE_URL="$CAP_API_BASE_URL" \
             CAP_ALLOW_OLDER_SDK=YES \
             CURRENT_PROJECT_VERSION="${{ steps.version.outputs.build }}" \
-            | tee "$RUNNER_TEMP/archive.log" | grep -E "error:|warning: .*(sign|provision)|ARCHIVE" || true
-          test -d "$RUNNER_TEMP/Cap.xcarchive"
+            > "$RUNNER_TEMP/archive.log" 2>&1 || { grep -E "error:|\*\* ARCHIVE" "$RUNNER_TEMP/archive.log" | sort -u | head -50; exit 1; }
+          grep -E "\*\* ARCHIVE" "$RUNNER_TEMP/archive.log"
 
-      - name: Upload to App Store Connect
+      - name: Export IPA
         run: |
           cat > "$RUNNER_TEMP/ExportOptions.plist" <<EOF
           <?xml version="1.0" encoding="UTF-8"?>
@@ -94,27 +128,41 @@ jobs:
           <plist version="1.0">
           <dict>
             <key>method</key><string>app-store-connect</string>
-            <key>destination</key><string>upload</string>
+            <key>destination</key><string>export</string>
             <key>teamID</key><string>$CAP_TEAM_ID</string>
-            <key>signingStyle</key><string>automatic</string>
+            <key>signingStyle</key><string>manual</string>
+            <key>signingCertificate</key><string>Apple Distribution</string>
+            <key>provisioningProfiles</key>
+            <dict>
+              <key>com.capselfhost.app</key><string>$CAP_PROFILE_Cap</string>
+              <key>com.capselfhost.app.broadcast</key><string>$CAP_PROFILE_CapBroadcast</string>
+              <key>com.capselfhost.app.widgets</key><string>$CAP_PROFILE_CapWidgets</string>
+            </dict>
             <key>manageAppVersionAndBuildNumber</key><false/>
             <key>uploadSymbols</key><true/>
           </dict>
           </plist>
           EOF
-          set -o pipefail
           xcodebuild -exportArchive \
             -archivePath "$RUNNER_TEMP/Cap.xcarchive" \
             -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
             -exportPath "$RUNNER_TEMP/export" \
-            -allowProvisioningUpdates \
-            -authenticationKeyPath "$APPSTORE_KEY_PATH" \
-            -authenticationKeyID "$APPSTORE_KEY_ID" \
-            -authenticationKeyIssuerID "$APPSTORE_ISSUER_ID" \
-            | tee "$RUNNER_TEMP/export.log"
+            > "$RUNNER_TEMP/export.log" 2>&1 || { tail -40 "$RUNNER_TEMP/export.log"; exit 1; }
+          ls -la "$RUNNER_TEMP/export"
+
+      - name: Upload to App Store Connect
+        run: |
+          ipa="$(find "$RUNNER_TEMP/export" -name '*.ipa' -print -quit)"
+          test -n "$ipa"
+          xcrun altool --upload-app -f "$ipa" -t ios --apiKey "$APPSTORE_KEY_ID" --apiIssuer "$APPSTORE_ISSUER_ID" 2>&1 | tee "$RUNNER_TEMP/upload.log"
+          grep -qE "UPLOAD SUCCEEDED|No errors uploading" "$RUNNER_TEMP/upload.log"
 
       - name: Add to TestFlight group
         run: node apps/mobile-ios/scripts/testflight.mjs distribute "${{ steps.version.outputs.build }}" "${{ steps.version.outputs.marketing }}"
+
+      - name: Remove signing keychain
+        if: always()
+        run: test -z "$SIGNING_KEYCHAIN" || security delete-keychain "$SIGNING_KEYCHAIN"
 
       - uses: actions/upload-artifact@v6
         if: always()

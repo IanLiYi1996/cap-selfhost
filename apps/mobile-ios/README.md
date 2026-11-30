@@ -114,7 +114,15 @@ Then export the archive for TestFlight, ad hoc or enterprise distribution as usu
 
 ## TestFlight from CI
 
-`.github/workflows/ios-testflight.yml` archives on a GitHub-hosted `macos-26` runner, uploads to App Store Connect and adds the build to the internal TestFlight group `Test`. It runs on every push to `release/ios-testflight`, or by hand with an optional `api_base_url` to prefill. It needs the repository secrets `APPSTORE_KEY_ID`, `APPSTORE_ISSUER_ID` and `APPSTORE_PRIVATE_KEY` (the `.p8` contents) for an App Store Connect API key that can manage certificates and profiles, and an App Store Connect app record for `com.capselfhost.app`. `scripts/testflight.mjs` picks the next build number from App Store Connect and does the TestFlight steps after upload.
+`.github/workflows/ios-testflight.yml` archives on a GitHub-hosted `macos-26` runner, uploads to App Store Connect and adds the build to the internal TestFlight group `Test`. It runs on every push to `release/ios-testflight`, or by hand with an optional `api_base_url` to prefill. Signing is manual: `xcodebuild`'s own App Store Connect key sign-in fails on these runners. The workflow needs these repository secrets:
+
+| Secret | Contents |
+|---|---|
+| `APPSTORE_KEY_ID`, `APPSTORE_ISSUER_ID`, `APPSTORE_PRIVATE_KEY` | An Admin App Store Connect API key and its `.p8` |
+| `IOS_DIST_P12`, `IOS_DIST_P12_PASSWORD` | The Apple Distribution certificate as a base64 `.p12`, and its password |
+| `IOS_DIST_CERT_ID` | That certificate's App Store Connect id |
+
+`node scripts/testflight.mjs certificate <dir>` creates the certificate and `.p12` (run it once, anywhere with Node and OpenSSL). Each run, `profiles` recreates the App Store profiles `CapSelf AppStore <target>` and checks that App Groups (`group.com.capselfhost.app`) and Push Notifications are enabled on the App IDs. App groups can only be created on the Apple Developer website. `next-build` picks the build number from App Store Connect, and `distribute` waits for processing and adds the build to `Test`.
 
 Those runners only have Xcode 26.6, so the workflow sets `CAP_ALLOW_OLDER_SDK=YES` to skip the iOS 27.1 SDK check above. Builds from it run letterboxed on iPhone Duo until the runners ship Xcode 27.1.
 

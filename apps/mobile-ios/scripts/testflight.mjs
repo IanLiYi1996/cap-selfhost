@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -190,6 +191,146 @@ async function distribute(version, marketingVersion) {
 	);
 }
 
+const SIGNED_TARGETS = [
+	{
+		target: "Cap",
+		bundleId: BUNDLE_ID,
+		capabilities: ["APP_GROUPS", "PUSH_NOTIFICATIONS"],
+	},
+	{
+		target: "CapBroadcast",
+		bundleId: `${BUNDLE_ID}.broadcast`,
+		capabilities: ["APP_GROUPS"],
+	},
+	{ target: "CapWidgets", bundleId: `${BUNDLE_ID}.widgets`, capabilities: [] },
+];
+
+async function createCertificate(directory) {
+	if (!directory) die("Usage: certificate <output directory>");
+	fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+	const keyFile = path.join(directory, "distribution.key");
+	const csrFile = path.join(directory, "distribution.csr");
+	const certFile = path.join(directory, "distribution.pem");
+	const p12File = path.join(directory, "distribution.p12");
+	if (fs.existsSync(p12File)) die(`${p12File} already exists`);
+	execFileSync("openssl", ["genrsa", "-out", keyFile, "2048"], {
+		stdio: "ignore",
+	});
+	fs.chmodSync(keyFile, 0o600);
+	execFileSync("openssl", [
+		"req",
+		"-new",
+		"-key",
+		keyFile,
+		"-out",
+		csrFile,
+		"-subj",
+		"/CN=CapSelf CI/C=US",
+	]);
+	const created = await api("POST", "/v1/certificates", {
+		data: {
+			type: "certificates",
+			attributes: {
+				certificateType: "DISTRIBUTION",
+				csrContent: fs.readFileSync(csrFile, "utf8"),
+			},
+		},
+	});
+	const der = Buffer.from(created.data.attributes.certificateContent, "base64");
+	const pem = `-----BEGIN CERTIFICATE-----\n${der
+		.toString("base64")
+		.match(/.{1,64}/g)
+		.join("\n")}\n-----END CERTIFICATE-----\n`;
+	fs.writeFileSync(certFile, pem);
+	const password = crypto.randomBytes(18).toString("base64url");
+	execFileSync("openssl", [
+		"pkcs12",
+		"-export",
+		"-legacy",
+		"-inkey",
+		keyFile,
+		"-in",
+		certFile,
+		"-out",
+		p12File,
+		"-name",
+		created.data.attributes.name ?? "Apple Distribution",
+		"-passout",
+		`pass:${password}`,
+	]);
+	fs.chmodSync(p12File, 0o600);
+	fs.writeFileSync(path.join(directory, "password.txt"), password, {
+		mode: 0o600,
+	});
+	console.log(
+		`==> Certificate ${created.data.id} (${created.data.attributes.name}), expires ${created.data.attributes.expirationDate}`,
+	);
+	console.log(`    ${p12File}`);
+}
+
+async function createProfiles(directory) {
+	const certificateId = process.env.CAP_DIST_CERT_ID;
+	if (!certificateId || !directory)
+		die("Usage: CAP_DIST_CERT_ID=<id> profiles <output directory>");
+	fs.mkdirSync(directory, { recursive: true });
+	const settings = [];
+	for (const { target, bundleId, capabilities } of SIGNED_TARGETS) {
+		const ids = await api(
+			"GET",
+			`/v1/bundleIds?filter[identifier]=${bundleId}&filter[platform]=IOS&fields[bundleIds]=identifier`,
+		);
+		const record = ids.data.find((b) => b.attributes.identifier === bundleId);
+		if (!record) die(`Bundle ID ${bundleId} is not registered`);
+		const enabled = await api(
+			"GET",
+			`/v1/bundleIds/${record.id}/bundleIdCapabilities`,
+		);
+		const types = new Set(enabled.data.map((c) => c.attributes.capabilityType));
+		const missing = capabilities.filter((c) => !types.has(c));
+		if (missing.length)
+			die(
+				`${bundleId} is missing ${missing.join(", ")}. Enable it at https://developer.apple.com/account/resources/identifiers/list (App Groups must include group.${BUNDLE_ID}).`,
+			);
+
+		const name = `CapSelf AppStore ${target}`;
+		const existing = await api(
+			"GET",
+			`/v1/profiles?filter[name]=${encodeURIComponent(name)}&fields[profiles]=name`,
+		);
+		for (const profile of existing.data)
+			await api("DELETE", `/v1/profiles/${profile.id}`);
+		const created = await api("POST", "/v1/profiles", {
+			data: {
+				type: "profiles",
+				attributes: { name, profileType: "IOS_APP_STORE" },
+				relationships: {
+					bundleId: { data: { type: "bundleIds", id: record.id } },
+					certificates: { data: [{ type: "certificates", id: certificateId }] },
+				},
+			},
+		});
+		const file = path.join(
+			directory,
+			`${created.data.attributes.uuid}.mobileprovision`,
+		);
+		fs.writeFileSync(
+			file,
+			Buffer.from(created.data.attributes.profileContent, "base64"),
+		);
+		console.error(`==> ${name}: ${created.data.attributes.uuid}`);
+		settings.push({ target, bundleId, uuid: created.data.attributes.uuid });
+	}
+	fs.writeFileSync(
+		path.join(directory, "profiles.json"),
+		JSON.stringify(settings, null, "\t"),
+	);
+}
+
 if (command === "next-build") await nextBuild();
 else if (command === "distribute") await distribute(args[0], args[1]);
-else die("Usage: testflight.mjs next-build | distribute <build> [version]");
+else if (command === "certificate") await createCertificate(args[0]);
+else if (command === "profiles") await createProfiles(args[0]);
+else
+	die(
+		"Usage: testflight.mjs next-build | distribute <build> [version] | certificate <dir> | profiles <dir>",
+	);
