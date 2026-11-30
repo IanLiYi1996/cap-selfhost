@@ -53,12 +53,35 @@ export const isMcpRedirectUri = (value: string) => {
 	}
 };
 
+export type McpScope = "caps:read" | "caps:write";
+export const MCP_SCOPES: readonly McpScope[] = ["caps:read", "caps:write"];
+
+/**
+ * The scopes a client asks for: caps:read always, caps:write (uploads) on
+ * top. Unknown or missing scopes are refused rather than dropped.
+ */
+export const parseMcpScope = (value: string | null): McpScope[] | null => {
+	if (!value) return null;
+	const requested = [...new Set(value.split(" ").filter(Boolean))];
+	if (
+		!requested.includes("caps:read") ||
+		requested.some((scope) => !MCP_SCOPES.includes(scope as McpScope))
+	)
+		return null;
+	return MCP_SCOPES.filter((scope) => requested.includes(scope));
+};
+
+/** Tokens and codes from before scopes were stored were read-only. */
+export const storedMcpScopes = (value: string | null): McpScope[] =>
+	parseMcpScope(value) ?? ["caps:read"];
+
 export type McpAuthorizationRequest = {
 	clientId: string;
 	redirectUri: string;
 	codeChallenge: string;
 	state: string | null;
 	resource: string;
+	scopes: McpScope[];
 };
 
 export const parseMcpAuthorizationRequest = (
@@ -69,6 +92,7 @@ export const parseMcpAuthorizationRequest = (
 	const redirectUri = params.get("redirect_uri");
 	const codeChallenge = params.get("code_challenge");
 	const state = params.get("state");
+	const scopes = parseMcpScope(params.get("scope"));
 	if (
 		!clientId ||
 		clientId.length > 128 ||
@@ -78,13 +102,13 @@ export const parseMcpAuthorizationRequest = (
 		!codeChallenge ||
 		!isAgentCodeChallenge(codeChallenge) ||
 		params.get("code_challenge_method") !== "S256" ||
-		params.get("scope") !== "caps:read" ||
+		!scopes ||
 		params.get("resource") !== resource ||
 		(state !== null && state.length > 512)
 	) {
 		return null;
 	}
-	return { clientId, redirectUri, codeChallenge, state, resource };
+	return { clientId, redirectUri, codeChallenge, state, resource, scopes };
 };
 
 export const registerMcpClient = async (input: {
@@ -192,6 +216,7 @@ export const createMcpAuthorizationCode = async (
 			codeChallenge: request.codeChallenge,
 			redirectUri: request.redirectUri,
 			resource: request.resource,
+			scope: request.scopes.join(" "),
 			expiresAt: new Date(Date.now() + 5 * 60_000),
 		});
 	});
@@ -210,6 +235,7 @@ const mintMcpTokens = async (
 		clientId: string;
 		resource: string;
 		familyId: string;
+		scopes: McpScope[];
 	},
 ) => {
 	const accessToken = token("cap_mcp_");
@@ -221,6 +247,7 @@ const mintMcpTokens = async (
 		clientId: input.clientId,
 		familyId: input.familyId,
 		resource: input.resource,
+		scope: input.scopes.join(" "),
 		accessHash: hashAgentSecret(accessToken),
 		refreshHash: hashAgentSecret(refreshToken),
 		accessExpiresAt: new Date(now + accessLifetimeSeconds * 1_000),
@@ -231,7 +258,7 @@ const mintMcpTokens = async (
 		refresh_token: refreshToken,
 		token_type: "Bearer" as const,
 		expires_in: accessLifetimeSeconds,
-		scope: "caps:read" as const,
+		scope: input.scopes.join(" "),
 	};
 };
 
@@ -285,6 +312,7 @@ export const exchangeMcpCode = async (params: URLSearchParams) => {
 			clientId,
 			resource,
 			familyId: nanoId(),
+			scopes: storedMcpScopes(grant.scope),
 		});
 	});
 };
@@ -334,6 +362,7 @@ export const refreshMcpTokens = async (params: URLSearchParams) => {
 			clientId,
 			resource,
 			familyId: row.familyId,
+			scopes: storedMcpScopes(row.scope),
 		});
 	});
 };
@@ -349,6 +378,7 @@ export const authenticateMcpBearer = async (authorization: string | null) => {
 			accessExpiresAt: mcpOAuthTokens.accessExpiresAt,
 			revokedAt: mcpOAuthTokens.revokedAt,
 			resource: mcpOAuthTokens.resource,
+			scope: mcpOAuthTokens.scope,
 		})
 		.from(mcpOAuthTokens)
 		.innerJoin(users, eq(mcpOAuthTokens.userId, users.id))
@@ -362,7 +392,11 @@ export const authenticateMcpBearer = async (authorization: string | null) => {
 		isBlockedAccountEmail(row.email)
 	)
 		return null;
-	return { userId: row.userId, clientId: row.clientId };
+	return {
+		userId: row.userId,
+		clientId: row.clientId,
+		scopes: storedMcpScopes(row.scope),
+	};
 };
 
 export const revokeMcpToken = async (tokenValue: string, clientId: string) => {

@@ -50,8 +50,21 @@ describe("regular Cap MCP is unchanged by the Infra MCP", () => {
 			.find((line) => line.startsWith("data: "));
 		const tools = JSON.stringify(JSON.parse(data?.slice(6) ?? "").result.tools);
 		const card = await (await GET()).text();
+		// A read-only token sees the read tools; uploads need caps:write.
+		expect(
+			(JSON.parse(tools) as { name: string }[]).map((tool) => tool.name),
+		).toEqual([
+			"caps_list",
+			"caps_get",
+			"caps_context",
+			"caps_transcript",
+			"caps_download",
+			"caps_materials",
+			"caps_material_text",
+			"knowledge_search",
+		]);
 		expect(sha256(tools)).toBe(
-			"3777d45b0877cb63f1899bc0fde71996aac5dee16bf295e09637e49e6ab6dca3",
+			"ea7035d24708c2f9c3c63643c3d333ebefe2c00d375e6f6e26f1ab08fa1d63c1",
 		);
 		expect(sha256(card)).toBe(
 			"5fa2dde2ab13f218a289a3f0eabdb3596cd57114b314fcfcefba632fa139426d",

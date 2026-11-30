@@ -16,7 +16,7 @@ export function GET() {
 			code_challenge_methods_supported: ["S256"],
 			token_endpoint_auth_methods_supported: ["none"],
 			revocation_endpoint_auth_methods_supported: ["none"],
-			scopes_supported: ["caps:read"],
+			scopes_supported: ["caps:read", "caps:write"],
 			authorization_response_iss_parameter_supported: true,
 		},
 		{ headers: { "Cache-Control": "public, max-age=300" } },

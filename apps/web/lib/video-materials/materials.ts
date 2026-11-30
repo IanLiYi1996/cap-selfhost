@@ -10,7 +10,7 @@ import { Storage } from "@cap/web-backend";
 import type { User, Video } from "@cap/web-domain";
 import { and, eq, inArray } from "drizzle-orm";
 import { runPromise } from "@/lib/server";
-import { loadViewableVideo } from "@/lib/video-qa/access";
+import { loadViewableVideo, type Viewer } from "@/lib/video-qa/access";
 import { decodeStorageVideo } from "@/lib/video-storage";
 import type { LoadedMaterial } from "./context";
 import { extractMaterialText, materialKind } from "./extract";
@@ -58,8 +58,9 @@ export type MaterialsAccess =
 export async function loadMaterialsAccess(
 	videoId: Video.VideoId,
 	userId: User.UserId,
+	viewer?: Viewer,
 ): Promise<MaterialsAccess> {
-	const video = await loadViewableVideo(videoId);
+	const video = await loadViewableVideo(videoId, viewer);
 	if (!video || video.isScreenshot) return { status: "not_found" };
 
 	const isVideoOwner = video.ownerId === userId;

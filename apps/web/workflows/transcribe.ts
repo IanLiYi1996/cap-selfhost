@@ -58,6 +58,7 @@ import {
 import { planSegmentsAudioExtraction } from "@/lib/segments-audio";
 import { downloadConcatenatedSegments } from "@/lib/segments-audio-download";
 import { fetchStorageUrl } from "@/lib/storage-fetch";
+import { readyVocabularies } from "@/lib/transcribe-vocabulary-store";
 import { ensureVisualTimeline } from "@/lib/video-qa/timeline";
 import { decodeStorageVideo } from "@/lib/video-storage";
 import {
@@ -868,6 +869,7 @@ async function transcribeWithAwsTranscribe(
 		outputKey,
 		jobName: transcribeJobName(videoId, purpose),
 		language,
+		vocabularies: await readyVocabularies(video.orgId),
 		readOutput: async () => {
 			const object = await bucket.getObject(outputKey).pipe(runWorkflowPromise);
 			return Option.isSome(object) ? object.value : null;

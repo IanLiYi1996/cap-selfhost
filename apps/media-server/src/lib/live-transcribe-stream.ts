@@ -291,21 +291,31 @@ export function ffmpegPcmDecoder(): PcmDecoder {
 export type StreamTranscriber = (options: {
 	audio: AsyncIterable<Uint8Array>;
 	languageOptions: string[];
+	vocabularyNames?: string[];
 	signal: AbortSignal;
 }) => Promise<AsyncIterable<StreamResult[]>>;
 
 const awsTranscriber: StreamTranscriber = async ({
 	audio,
 	languageOptions,
+	vocabularyNames = [],
 	signal,
 }) => {
 	const client = new TranscribeStreamingClient({});
+	// One language takes a single vocabulary; identification takes one per
+	// candidate language and uses the detected language's.
 	const languages =
 		languageOptions.length === 1
-			? { LanguageCode: languageOptions[0] as never }
+			? {
+					LanguageCode: languageOptions[0] as never,
+					...(vocabularyNames[0] ? { VocabularyName: vocabularyNames[0] } : {}),
+				}
 			: {
 					IdentifyLanguage: true,
 					LanguageOptions: languageOptions.join(","),
+					...(vocabularyNames.length > 0
+						? { VocabularyNames: vocabularyNames.join(",") }
+						: {}),
 				};
 	const response = await client.send(
 		new StartStreamTranscriptionCommand({
@@ -416,6 +426,7 @@ export class StreamingLiveSession extends LiveSession {
 		void this.transcriber({
 			audio: queue.drain((ms) => sent.push({ at: now(), ms }), pace),
 			languageOptions: asr.languageOptions,
+			vocabularyNames: asr.vocabularyNames,
 			signal,
 		})
 			.then(async (results) => {

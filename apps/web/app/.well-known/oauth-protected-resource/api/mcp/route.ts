@@ -7,7 +7,7 @@ export function GET() {
 		{
 			resource: mcpResource(),
 			authorization_servers: [mcpIssuer()],
-			scopes_supported: ["caps:read"],
+			scopes_supported: ["caps:read", "caps:write"],
 			bearer_methods_supported: ["header"],
 		},
 		{ headers: { "Cache-Control": "public, max-age=300" } },

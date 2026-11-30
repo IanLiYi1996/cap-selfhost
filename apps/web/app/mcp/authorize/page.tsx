@@ -45,8 +45,9 @@ export default async function McpAuthorizePage(props: {
 					Connect {request.clientName} to Cap
 				</h1>
 				<p className="mt-3 text-sm leading-6 text-gray-10">
-					This app will be able to read your recordings, summaries, and
-					transcripts. It cannot edit or delete recordings.
+					{request.scopes.includes("caps:write")
+						? "This app will be able to read your recordings, summaries, transcripts and materials, and download them. It will also be able to upload new recordings and add materials to your recordings. It cannot edit or delete recordings."
+						: "This app will be able to read your recordings, summaries, transcripts and materials, and download them. It cannot upload, edit or delete anything."}
 				</p>
 				<p className="mt-4 text-xs text-gray-9">Signed in as {user.email}</p>
 				<p className="mt-2 text-xs text-gray-9">

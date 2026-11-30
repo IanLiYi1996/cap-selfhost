@@ -16,6 +16,10 @@ export function SettingsNav() {
 			href: "/dashboard/settings/organization/preferences",
 		},
 		{
+			label: "Transcription",
+			href: "/dashboard/settings/organization/transcription",
+		},
+		{
 			label: "Integrations",
 			href: "/dashboard/settings/organization/integrations",
 		},

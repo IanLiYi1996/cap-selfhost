@@ -56,11 +56,17 @@ const challenge = (request: Request) =>
 			{
 				status: 401,
 				headers: {
-					"WWW-Authenticate": `Bearer resource_metadata="${mcpProtectedResourceMetadataUrl()}", scope="caps:read"`,
+					"WWW-Authenticate": `Bearer resource_metadata="${mcpProtectedResourceMetadataUrl()}", scope="caps:read caps:write"`,
 				},
 			},
 		),
 	);
+
+// Behind a proxy (CloudFront here) the URL carries the origin's own host;
+// the address the client used arrives as X-Forwarded-Host.
+const requestHost = (request: Request) =>
+	request.headers.get("x-forwarded-host")?.split(",")[0]?.trim() ||
+	new URL(request.url).host;
 
 async function handleOptions(request: Request) {
 	const origin = request.headers.get("origin");
@@ -73,7 +79,7 @@ async function handlePost(request: Request) {
 	const origin = request.headers.get("origin");
 	if (origin && !allowedOrigins().has(origin))
 		return new Response(null, { status: 403 });
-	if (new URL(request.url).origin !== mcpIssuer())
+	if (requestHost(request) !== new URL(mcpIssuer()).host)
 		return new Response(null, { status: 421 });
 	const authorization = request.headers.get("authorization");
 	const principal = await authenticateMcpBearer(authorization);
@@ -103,9 +109,9 @@ async function handlePost(request: Request) {
 		authInfo: {
 			token,
 			clientId: principal.clientId,
-			scopes: ["caps:read"],
+			scopes: principal.scopes,
 			resource: new URL(mcpResource()),
-			extra: { userId: principal.userId },
+			extra: { userId: principal.userId, scopes: principal.scopes },
 		},
 	});
 	return respond(request, response);

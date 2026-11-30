@@ -6,6 +6,7 @@ import {
 	spaces,
 	spaceVideos,
 	videos,
+	videoUploads,
 } from "@cap/database/schema";
 import {
 	resolveEffectiveVideoRules,
@@ -122,7 +123,17 @@ const getOwnedCap = async (userId: User.UserId, id: string) => {
 export const getMcpCap = async (userId: User.UserId, id: string) => {
 	const row = await getOwnedCap(userId, id);
 	if (!row) return null;
+	const [upload] = await db()
+		.select({
+			phase: videoUploads.phase,
+			processingProgress: videoUploads.processingProgress,
+		})
+		.from(videoUploads)
+		.where(eq(videoUploads.videoId, row.id))
+		.limit(1);
 	return {
+		uploadPhase: upload?.phase ?? null,
+		processingProgress: upload?.processingProgress ?? null,
 		id: row.id,
 		title: row.name,
 		durationSeconds: row.duration,
@@ -133,16 +144,9 @@ export const getMcpCap = async (userId: User.UserId, id: string) => {
 	};
 };
 
-export const getMcpCapContext = async (
-	userId: User.UserId,
-	id: string,
-	query?: string,
+const readOwnedTranscript = async (
+	row: NonNullable<Awaited<ReturnType<typeof getOwnedCap>>>,
 ) => {
-	const row = await getOwnedCap(userId, id);
-	if (!row) return null;
-	const search = query?.trim().toLowerCase();
-	if (search && search.length > 80)
-		throw new Error("Query must be 80 characters or less");
 	const spaceRows = await db()
 		.select({ id: spaces.id, name: spaces.name, settings: spaces.settings })
 		.from(spaceVideos)
@@ -184,6 +188,21 @@ export const getMcpCapContext = async (
 			transcriptStatus = "available";
 		}
 	}
+	return { summary, transcript, transcriptStatus };
+};
+
+export const getMcpCapContext = async (
+	userId: User.UserId,
+	id: string,
+	query?: string,
+) => {
+	const row = await getOwnedCap(userId, id);
+	if (!row) return null;
+	const search = query?.trim().toLowerCase();
+	if (search && search.length > 80)
+		throw new Error("Query must be 80 characters or less");
+	const { summary, transcript, transcriptStatus } =
+		await readOwnedTranscript(row);
 	const matching = search
 		? transcript.filter((cue) => cue.text.toLowerCase().includes(search))
 		: transcript;
@@ -200,5 +219,37 @@ export const getMcpCapContext = async (
 			url: `${mcpIssuer()}/s/${row.id}?t=${Math.floor(cue.startMs / 1_000)}`,
 		})),
 		hasMoreCues: matching.length > maxCues,
+	};
+};
+
+const maxTranscriptPage = 400;
+
+export const getMcpCapTranscript = async (
+	userId: User.UserId,
+	id: string,
+	input: { offset?: number; limit?: number },
+) => {
+	const row = await getOwnedCap(userId, id);
+	if (!row) return null;
+	const { transcript, transcriptStatus } = await readOwnedTranscript(row);
+	const offset = Math.max(0, Math.floor(input.offset ?? 0));
+	const limit = Math.min(
+		maxTranscriptPage,
+		Math.max(1, Math.floor(input.limit ?? maxTranscriptPage)),
+	);
+	const page = transcript.slice(offset, offset + limit);
+	return {
+		id: row.id,
+		title: row.name,
+		transcriptStatus,
+		totalCues: transcript.length,
+		offset,
+		cues: page.map((cue) => ({
+			startMs: cue.startMs,
+			endMs: cue.endMs,
+			text: cue.text,
+		})),
+		nextOffset:
+			offset + page.length < transcript.length ? offset + page.length : null,
 	};
 };

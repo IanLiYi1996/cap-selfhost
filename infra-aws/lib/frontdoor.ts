@@ -66,8 +66,31 @@ export class FrontDoor extends Construct {
 			}),
 		});
 
+		// The origin request carries the load balancer's name as Host, so the app
+		// learns the address the viewer used from X-Forwarded-Host. The load
+		// balancer is only reachable through CloudFront, so nobody can set it
+		// to something else. The MCP endpoint refuses requests for another host.
+		const forwardHost = new cloudfront.Function(this, "ForwardHost", {
+			runtime: cloudfront.FunctionRuntime.JS_2_0,
+			code: cloudfront.FunctionCode.fromInline(
+				[
+					"function handler(event) {",
+					"  var request = event.request;",
+					"  request.headers['x-forwarded-host'] = { value: request.headers.host.value };",
+					"  return request;",
+					"}",
+				].join("\n"),
+			),
+		});
+
 		this.distribution = new cloudfront.Distribution(this, "App", {
 			defaultBehavior: {
+				functionAssociations: [
+					{
+						function: forwardHost,
+						eventType: cloudfront.FunctionEventType.VIEWER_REQUEST,
+					},
+				],
 				origin: origins.VpcOrigin.withApplicationLoadBalancer(this.alb, {
 					protocolPolicy: cloudfront.OriginProtocolPolicy.HTTP_ONLY,
 					// 60 秒是 CloudFront 对 origin 读超时的上限

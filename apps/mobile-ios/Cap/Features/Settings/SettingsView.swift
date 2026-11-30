@@ -82,6 +82,9 @@ struct SettingsView: View {
                 NavigationLink(value: Route.organization) {
                     Label("Organization settings", systemImage: "slider.horizontal.3")
                 }
+                NavigationLink(value: Route.web(.organization)) {
+                    Label("Transcription vocabulary and more", systemImage: "globe")
+                }
             }
 
             Section("App") {
