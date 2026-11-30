@@ -34,7 +34,7 @@ The app records what people do as named events with a few plain values (`recordi
 
 Open `Cap.xcodeproj` in Xcode 26 or later and run the `Cap` scheme.
 
-Debug builds talk to `https://cap.so` by default. To use a local Cap web server, set `CAP_API_BASE_URL` in the scheme's environment, for example `http://localhost:3000`. Only Debug builds accept HTTP, and only for localhost, `.local` and private network addresses.
+The first launch asks for the Cap server to sign in to. To skip that against a local Cap web server, set `CAP_API_BASE_URL` in the scheme's environment, for example `http://localhost:3000`. Only Debug builds accept HTTP, and only for localhost, `.local` and private network addresses.
 
 Test CapKit:
 
@@ -80,17 +80,23 @@ Archive App Store and TestFlight builds with Xcode 27.1 or later. iOS decides ho
 
 Release builds turn on Enhanced Security, which adds an `arm64e` slice. Xcode 27 builds local Swift packages for `arm64e` only when the workspace asks, so `Cap.xcodeproj/project.xcworkspace/xcshareddata/WorkspaceSettings.xcsettings` sets `iOSPackagesShouldBuildARM64e`. Without it, Release builds stop at `Unable to resolve module dependency: 'CapKit'`. App Store Connect also rejects iOS 27 SDK uploads whose Enhanced Security entitlements lack `com.apple.security.hardened-process.enhanced-security-version-string`, so `Cap.entitlements` sets it next to the integer `enhanced-security-version` that iOS 26 reads.
 
-The bundle identifier is `so.cap.mobile` under team `47B7FCLL43`, matching the App Store record the Expo app was prepared for. Both are build settings on the project (see below), not literals. Associated Domains are not enabled yet because cap.so does not serve an `apple-app-site-association` file. `cap://s/<id>` links and pasted share links work today.
+The bundle identifier is `com.capselfhost.app` under team `BUA6W9H7T3`. Both are build settings on the project (see below), not literals. Associated Domains are not enabled yet because cap.so does not serve an `apple-app-site-association` file. `cap://s/<id>` links and pasted share links work today.
 
-## Build for your own Cap server
+## Choosing a server
 
-The App Store app only talks to cap.so. To use the app with a self-hosted Cap, build and sign it yourself. Three project-level build settings decide who the app is and where it connects; every target inherits them:
+One build works with any self-hosted Cap. The sign-in screen asks for the server's address (`cap.example.com`; `https://` is assumed) and checks it with `/api/mobile/session/config` before offering that server's sign-in options. The choice is saved in the app group, so the screen recording extension uploads to the same server, and Settings shows it. It can only be changed while signed out, from the server button under the sign-in options; switching wipes the cached library and thumbnails.
+
+Push notifications need the server to hold an APNs key for this app's bundle ID and team, so servers without one work without push.
+
+## Build and sign it yourself
+
+Three project-level build settings decide who the app is and which server it suggests; every target inherits them:
 
 | Setting | Default | Set it to |
 |---|---|---|
-| `CAP_API_BASE_URL` | `https://cap.so` | Your Cap's address, e.g. `https://cap.example.com` |
-| `CAP_BUNDLE_ID_PREFIX` | `so.cap.mobile` | A bundle ID you own, e.g. `com.example.cap` |
-| `DEVELOPMENT_TEAM` | `47B7FCLL43` | Your Apple Developer team ID |
+| `CAP_API_BASE_URL` | empty (asks on first launch) | A server to use until someone picks another, e.g. `https://cap.example.com` |
+| `CAP_BUNDLE_ID_PREFIX` | `com.capselfhost.app` | A bundle ID you own, e.g. `com.example.cap` |
+| `DEVELOPMENT_TEAM` | `BUA6W9H7T3` | Your Apple Developer team ID |
 
 From the prefix come the app (`<prefix>`), the screen recording extension (`<prefix>.broadcast`), the Live Activity widget (`<prefix>.widgets`), the shared app group (`group.<prefix>`) and the keychain group the extension reads the session from. Register those App IDs and the app group in your developer account (or let Xcode's automatic signing do it), with Push Notifications if your server sends them.
 
@@ -105,6 +111,20 @@ xcodebuild -project Cap.xcodeproj -scheme Cap -configuration Release \
 ```
 
 Then export the archive for TestFlight, ad hoc or enterprise distribution as usual.
+
+## TestFlight from CI
+
+`.github/workflows/ios-testflight.yml` archives on a GitHub-hosted `macos-26` runner, uploads to App Store Connect and adds the build to the internal TestFlight group `Test`. It runs on every push to `release/ios-testflight`, or by hand with an optional `api_base_url` to prefill. Signing is manual: `xcodebuild`'s own App Store Connect key sign-in fails on these runners. The workflow needs these repository secrets:
+
+| Secret | Contents |
+|---|---|
+| `APPSTORE_KEY_ID`, `APPSTORE_ISSUER_ID`, `APPSTORE_PRIVATE_KEY` | An Admin App Store Connect API key and its `.p8` |
+| `IOS_DIST_P12`, `IOS_DIST_P12_PASSWORD` | The Apple Distribution certificate as a base64 `.p12`, and its password |
+| `IOS_DIST_CERT_ID` | That certificate's App Store Connect id |
+
+`node scripts/testflight.mjs certificate <dir>` creates the certificate and `.p12` (run it once, anywhere with Node and OpenSSL). Each run, `profiles` recreates the App Store profiles `CapSelf AppStore <target>` and checks that App Groups (`group.com.capselfhost.app`) and Push Notifications are enabled on the App IDs. App groups can only be created on the Apple Developer website. `next-build` picks the build number from App Store Connect, and `distribute` waits for processing and adds the build to `Test`.
+
+Those runners only have Xcode 26.6, so the workflow sets `CAP_ALLOW_OLDER_SDK=YES` to skip the iOS 27.1 SDK check above. Builds from it run letterboxed on iPhone Duo until the runners ship Xcode 27.1.
 
 Sign-in: the app offers what the server reports at `/api/mobile/session/config`. A server with OpenID Connect configured (`OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`) shows "Continue with <OIDC_NAME>", which opens the server's own login in the browser and returns to the app signed in. The email code option is hidden on servers that cannot send email.
 

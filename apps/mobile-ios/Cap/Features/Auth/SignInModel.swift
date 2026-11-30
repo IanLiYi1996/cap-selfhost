@@ -8,6 +8,7 @@ import SwiftUI
 @Observable
 final class SignInModel {
     enum Step: Equatable {
+        case server
         case start
         case code(email: String)
     }
@@ -17,10 +18,12 @@ final class SignInModel {
         case verifying
         case resending
         case provider(String)
+        case server
     }
 
     var step: Step = .start
     var email = ""
+    var serverAddress = ""
     var code = ""
     private(set) var activity: Activity?
     var errorMessage: String?
@@ -29,13 +32,52 @@ final class SignInModel {
 
     @ObservationIgnored private let api: CapAPI
 
-    init(api: CapAPI) {
+    init(api: CapAPI, needsServer: Bool) {
         self.api = api
+        step = needsServer ? .server : .start
+        serverAddress = needsServer ? "" : api.environment.displayAddress
+    }
+
+    var canSubmitServer: Bool { !serverAddress.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && activity == nil }
+
+    func changeServer() {
+        serverAddress = api.environment.displayAddress
+        errorMessage = nil
+        step = .server
+    }
+
+    /// Asks the server for its sign-in options first, which is also how a Cap server is told apart
+    /// from any other website.
+    func checkServer(allowInsecureLocalhost: Bool) async -> CapEnvironment? {
+        guard canSubmitServer else { return nil }
+        guard let environment = CapEnvironment(userInput: serverAddress, allowInsecureLocalhost: allowInsecureLocalhost) else {
+            errorMessage = "Enter your Cap server's address, like cap.example.com. It must use https."
+            return nil
+        }
+        activity = .server
+        errorMessage = nil
+        defer { activity = nil }
+        let probe = CapAPI(environment: environment, credentials: { nil })
+        do {
+            config = try await probe.authConfig()
+            return environment
+        } catch {
+            errorMessage = "Couldn't reach a Cap server at \(environment.displayAddress). Check the address and your connection."
+            return nil
+        }
+    }
+
+    func serverConnected() {
+        serverAddress = api.environment.displayAddress
+        email = ""
+        errorMessage = nil
+        step = .start
     }
 
     var canSubmitEmail: Bool { EmailValidator.isValid(email) && activity == nil }
 
     func loadConfig() async {
+        guard step != .server else { return }
         if let config = try? await api.authConfig() {
             self.config = config
         }

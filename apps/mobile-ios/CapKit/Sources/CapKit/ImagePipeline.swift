@@ -52,14 +52,15 @@ final class CGImageBox {
 }
 
 final class ImageSessionDelegate: NSObject, URLSessionTaskDelegate, Sendable {
-    let environment: CapEnvironment
+    let server: CapServer
 
-    init(environment: CapEnvironment) {
-        self.environment = environment
+    init(server: CapServer) {
+        self.server = server
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest) async -> URLRequest? {
         guard let url = request.url else { return nil }
+        let environment = server.environment
         let secure = url.scheme?.lowercased() == "https" || environment.isSameOrigin(url)
         guard secure else { return nil }
         var next = request
@@ -75,7 +76,8 @@ final class ImageSessionDelegate: NSObject, URLSessionTaskDelegate, Sendable {
 public final class ImagePipeline: Sendable {
     public static let maxDownloadBytes = 25 * 1024 * 1024
 
-    private let environment: CapEnvironment
+    private let server: CapServer
+    private var environment: CapEnvironment { server.environment }
     /// Headers that only ever go to Cap's origin, never to a storage redirect.
     static let privateHeaders = ["Authorization", "X-Cap-Video-Access"]
     private let headers: @Sendable (URL) -> [String: String]
@@ -84,13 +86,17 @@ public final class ImagePipeline: Sendable {
     private let directory: URL
     private let inflight = InflightImages()
 
-    public init(environment: CapEnvironment, headers: @escaping @Sendable (URL) -> [String: String], cacheDirectory: URL? = nil) {
-        self.environment = environment
+    public convenience init(environment: CapEnvironment, headers: @escaping @Sendable (URL) -> [String: String], cacheDirectory: URL? = nil) {
+        self.init(server: CapServer(environment), headers: headers, cacheDirectory: cacheDirectory)
+    }
+
+    public init(server: CapServer, headers: @escaping @Sendable (URL) -> [String: String], cacheDirectory: URL? = nil) {
+        self.server = server
         self.headers = headers
         let configuration = URLSessionTransport.makeConfiguration()
         configuration.timeoutIntervalForRequest = 20
         configuration.httpMaximumConnectionsPerHost = 8
-        session = URLSession(configuration: configuration, delegate: ImageSessionDelegate(environment: environment), delegateQueue: nil)
+        session = URLSession(configuration: configuration, delegate: ImageSessionDelegate(server: server), delegateQueue: nil)
         let base = cacheDirectory ?? FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
         directory = base.appending(path: "so.cap.mobile.images", directoryHint: .isDirectory)
     }

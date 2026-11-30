@@ -55,17 +55,21 @@ public struct PreparedUploadRequest: Sendable {
 }
 
 public final class UploadEngine: Sendable {
-    private let environment: CapEnvironment
+    private let server: CapServer
     private static let reservedHeaders: Set<String> = ["host", "content-length", "connection", "transfer-encoding", "authorization", "cookie"]
 
-    public init(environment: CapEnvironment) {
-        self.environment = environment
+    public convenience init(environment: CapEnvironment) {
+        self.init(server: CapServer(environment))
+    }
+
+    public init(server: CapServer) {
+        self.server = server
     }
 
     func validatedURL(_ string: String) throws(UploadError) -> URL {
         guard let url = URL(string: string), url.host() != nil, url.user() == nil else { throw .insecureTarget }
         if url.scheme?.lowercased() == "https" { return url }
-        if url.scheme?.lowercased() == "http", environment.baseURL.scheme == "http",
+        if url.scheme?.lowercased() == "http", server.environment.baseURL.scheme == "http",
            let host = url.host()?.lowercased(), CapEnvironment.isLocalDevelopmentHost(host) {
             return url
         }

@@ -157,7 +157,8 @@ public struct CredentialSnapshot: Sendable, Equatable {
 }
 
 public final class CapAPI: Sendable {
-    public let environment: CapEnvironment
+    public let server: CapServer
+    public var environment: CapEnvironment { server.environment }
     private let transport: any HTTPTransport
     /// Password unlocks live in memory only, so they end with the process or sign out.
     private let videoAccessTokens = Mutex<[String: CapUnlock]>([:])
@@ -165,14 +166,24 @@ public final class CapAPI: Sendable {
     private let onUnauthorized: @Sendable (CredentialSnapshot) -> Void
     private let userAgent: String
 
-    public init(
+    public convenience init(
         environment: CapEnvironment,
         transport: any HTTPTransport = URLSessionTransport(),
         userAgent: String = "Cap-iOS",
         credentials: @escaping @Sendable () -> CredentialSnapshot?,
         onUnauthorized: @escaping @Sendable (CredentialSnapshot) -> Void = { _ in }
     ) {
-        self.environment = environment
+        self.init(server: CapServer(environment), transport: transport, userAgent: userAgent, credentials: credentials, onUnauthorized: onUnauthorized)
+    }
+
+    public init(
+        server: CapServer,
+        transport: any HTTPTransport = URLSessionTransport(),
+        userAgent: String = "Cap-iOS",
+        credentials: @escaping @Sendable () -> CredentialSnapshot?,
+        onUnauthorized: @escaping @Sendable (CredentialSnapshot) -> Void = { _ in }
+    ) {
+        self.server = server
         self.transport = transport
         self.credentials = credentials
         self.onUnauthorized = onUnauthorized
@@ -186,10 +197,11 @@ public final class CapAPI: Sendable {
     }()
 
     func makeURL(_ request: APIRequest) throws -> URL {
+        let base = environment.baseURL
         var components = URLComponents()
-        components.scheme = environment.baseURL.scheme
-        components.host = environment.baseURL.host()
-        components.port = environment.baseURL.port
+        components.scheme = base.scheme
+        components.host = base.host()
+        components.port = base.port
         var encodedPath = ""
         for segment in request.path {
             guard !segment.isEmpty, segment != ".", segment != "..",
