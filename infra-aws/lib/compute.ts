@@ -324,9 +324,14 @@ export class Compute extends Construct {
 			conditions: [elbv2.ListenerCondition.pathPatterns(["/*"])],
 		});
 
+		// Uploads that are not browser-ready H.264 (AV1 screen recordings, for
+		// one) are transcoded on CPU. 2 vCPU with libx264 medium measured a third
+		// of real time for 1080p60, one job at a time, so long meetings ran past
+		// the 2 hour processing deadline. 8 vCPU with veryfast runs four at once
+		// and should clear it (an estimate, not yet measured).
 		const mediaTask = new ecs.FargateTaskDefinition(this, "MediaTask", {
-			cpu: 2048,
-			memoryLimitMiB: 4096,
+			cpu: 8192,
+			memoryLimitMiB: 16384,
 			taskRole: this.taskRole,
 		});
 
@@ -343,6 +348,7 @@ export class Compute extends Construct {
 			environment: {
 				PORT: String(MEDIA_SERVER_PORT),
 				AWS_REGION: cdk.Stack.of(this).region,
+				MEDIA_SERVER_X264_PRESET: "veryfast",
 			},
 			secrets: {
 				MEDIA_SERVER_WEBHOOK_SECRET: commonSecrets.MEDIA_SERVER_WEBHOOK_SECRET,

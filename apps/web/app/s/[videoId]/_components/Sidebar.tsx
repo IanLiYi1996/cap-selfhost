@@ -312,43 +312,54 @@ export const Sidebar = forwardRef<{ scrollToBottom: () => void }, SidebarProps>(
 							allTabsDisabled && "hidden",
 						)}
 					>
-						{tabs
-							.filter((tab) => !tab.disabled)
-							.map((tab) => (
-								<button
-									type="button"
-									key={tab.id}
-									onClick={() => paginate(tab.id as TabType)}
-									onPointerEnter={() => prefetchTab(tab.id)}
-									onFocus={() => prefetchTab(tab.id)}
-									className={classNames(
-										"flex-1 px-5 py-3 text-sm font-medium relative transition-colors duration-200",
-										"hover:bg-gray-1",
-										activeTab === tab.id ? "bg-gray-3" : "",
-									)}
-								>
-									<span
+						{/* Tabs keep their whole label; when they do not fit, the row
+						    scrolls instead of squeezing labels into each other. */}
+						<div className="flex flex-1 min-w-0 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+							{tabs
+								.filter((tab) => !tab.disabled)
+								.map((tab) => (
+									<button
+										type="button"
+										key={tab.id}
+										onClick={(event) => {
+											event.currentTarget.scrollIntoView({
+												block: "nearest",
+												inline: "nearest",
+												behavior: "smooth",
+											});
+											paginate(tab.id as TabType);
+										}}
+										onPointerEnter={() => prefetchTab(tab.id)}
+										onFocus={() => prefetchTab(tab.id)}
 										className={classNames(
-											"relative z-10 text-sm",
-											activeTab === tab.id ? "text-gray-12" : "text-gray-9",
+											"flex-1 shrink-0 min-w-fit whitespace-nowrap px-2 py-3 text-[13px] font-medium relative transition-colors duration-200",
+											"hover:bg-gray-1",
+											activeTab === tab.id ? "bg-gray-3" : "",
 										)}
 									>
-										{tab.label}
-									</span>
-									{activeTab === tab.id && (
-										<motion.div
-											layoutId="activeTab"
-											className="absolute bottom-0 left-0 right-0 h-0.5 bg-blue-500"
-											initial={false}
-											transition={{
-												type: "spring",
-												stiffness: 500,
-												damping: 30,
-											}}
-										/>
-									)}
-								</button>
-							))}
+										<span
+											className={classNames(
+												"relative z-10",
+												activeTab === tab.id ? "text-gray-12" : "text-gray-9",
+											)}
+										>
+											{tab.label}
+										</span>
+										{activeTab === tab.id && (
+											<motion.div
+												layoutId="activeTab"
+												className="absolute bottom-0 left-0 right-0 h-0.5 bg-blue-500"
+												initial={false}
+												transition={{
+													type: "spring",
+													stiffness: 500,
+													damping: 30,
+												}}
+											/>
+										)}
+									</button>
+								))}
+						</div>
 						{onCollapse && (
 							<button
 								type="button"
