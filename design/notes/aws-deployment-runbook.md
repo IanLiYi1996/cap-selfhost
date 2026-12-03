@@ -395,6 +395,17 @@ media-server 回调 cap-web(`cap-web:3000`,处理进度和实时字幕的 webhoo
 `Preverification skipped … fetch failed`),或 media-server 回调失败。处理:对受影响的服务
 `aws ecs update-service --force-new-deployment`。新增服务间调用时也要记得这一点。
 
+**上游的恢复逻辑靠定时任务触发,自建部署用 EventBridge 代替 Vercel Cron。** 桌面端录制自动重试 5 次仍失败后,
+处理任务停在 `source-blocked` / `processing-retry-exhausted`,只有 `/api/cron/finalize-stale-desktop-segments`
+和 `/api/cron/recover-failed-video-processing` 会把它们捡回来;上游在 `apps/web/vercel.json` 里定时调用,
+AWS 上没有 Vercel。`infra-aws/lib/cron.ts` 用 EventBridge 规则 + API destination 按同样的频率
+(每 15 分钟 / 每小时的 7、22、37、52 分)经 CloudFront 调这两个接口,`Authorization: Bearer <CRON_SECRET>`
+由 EventBridge connection 从 Secrets Manager 动态引用,模板里没有明文。接口在处理不健康时返回 503,
+规则不重试(下一次 15 分钟内就到)。`-c skipTasks=true` 的首次部署里规则是 DISABLED。
+排查:EventBridge 规则的 `FailedInvocations` 指标;cap-web 日志 `[desktop-segments-recovery]`、
+`[recording-health] Processing needs attention`。只在 `vercel.json` 里新增的 cron 不会自动跑,
+同步上游时要看一眼这个文件。
+
 **Aurora 的 TLS 必须用 `?ssl=Amazon%20RDS`。** 写 `?ssl={"rejectUnauthorized":true}`
 会失败并报 `unable to get local issuer certificate` / `HANDSHAKE_SSL_ERROR`——Aurora 的
 证书由 Amazon RDS CA 签发，那个 CA 不在容器的信任库里。mysql2 内置了该 CA，用
