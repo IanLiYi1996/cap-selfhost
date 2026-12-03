@@ -26,6 +26,7 @@ import {
 	summaryChunks,
 	transcriptChunks,
 	visualChunks,
+	withUniqueKeys,
 } from "./chunks";
 import { deleteKeys, embed, putChunks, queryKnowledge } from "./store";
 
@@ -94,7 +95,7 @@ export async function indexVideoKnowledge(
 
 	const chunks: KnowledgeChunk[] = video.isScreenshot
 		? []
-		: [
+		: withUniqueKeys([
 				...transcriptChunks(videoId, vtt ? parseVttCues(vtt) : []),
 				...visualChunks(videoId, segments),
 				...frameChunks(videoId, frames, segments),
@@ -105,7 +106,7 @@ export async function indexVideoKnowledge(
 					metadata.chapters,
 				),
 				...materialChunks(videoId, materials),
-			];
+			]);
 
 	const plan = planIndexUpdate(
 		parseIndexManifest(manifestRaw),
