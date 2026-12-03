@@ -48,11 +48,11 @@ describe("Database", () => {
 		});
 	});
 
-	it("建了应用需要的七个 secret", () => {
-		// 3 generated (AppSecrets: NextAuth, DatabaseEncryptionKey, MediaServerWebhookSecret)
+	it("建了应用需要的八个 secret", () => {
+		// 4 generated (AppSecrets: NextAuth, DatabaseEncryptionKey, MediaServerWebhookSecret, CronSecret)
 		// + 2 shells populated post-deploy (AppSecrets: CloudFrontPrivateKey, DatabaseUrl)
 		// + 1 Aurora auto-generated credentials (Database)
 		// + 1 Cognito app-client secret (Auth)
-		template.resourceCountIs("AWS::SecretsManager::Secret", 7);
+		template.resourceCountIs("AWS::SecretsManager::Secret", 8);
 	});
 });

@@ -257,6 +257,7 @@ export class Compute extends Construct {
 				OIDC_CLIENT_SECRET: ecs.Secret.fromSecretsManager(
 					props.auth.clientSecretParameter,
 				),
+				CRON_SECRET: ecs.Secret.fromSecretsManager(props.secrets.cronSecret),
 			},
 		});
 

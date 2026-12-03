@@ -17,6 +17,7 @@ export class AppSecrets extends Construct {
 	readonly nextAuthSecret: secretsmanager.Secret;
 	readonly databaseEncryptionKey: secretsmanager.Secret;
 	readonly mediaServerWebhookSecret: secretsmanager.Secret;
+	readonly cronSecret: secretsmanager.Secret;
 	readonly cloudFrontPrivateKey: secretsmanager.Secret;
 	readonly databaseUrl: secretsmanager.Secret;
 
@@ -28,6 +29,7 @@ export class AppSecrets extends Construct {
 		// (apps/web/app/api/desktop/[...route]/s3Config.ts)
 		this.databaseEncryptionKey = hexSecret(this, "DatabaseEncryptionKey");
 		this.mediaServerWebhookSecret = hexSecret(this, "MediaServerWebhookSecret");
+		this.cronSecret = hexSecret(this, "CronSecret");
 
 		// 这两个必须部署后手工填入：私钥要与 CDK 里的公钥配对，
 		// DATABASE_URL 若在 CDK 里拼装会把明文密码落进 task definition。

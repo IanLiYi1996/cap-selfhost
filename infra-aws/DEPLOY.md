@@ -155,6 +155,7 @@ git pull
 | web 镜像构建突然报 postcss / `__turbopack_context__` 错误 | 构建缓存损坏:`docker builder prune -af` 后重跑 |
 | 登录后提示邮箱未验证 | 用户缺少 `email_verified=true`,用 `admin-update-user-attributes` 补上 |
 | 转写一直不出 | 看 cap-web 日志里的 `[transcribe]` / `[aws-transcribe]`;在分享页点 Retry Transcription |
+| 录制一直显示 Processing failed | 自动重试用完后由 EventBridge 每 15 分钟调一次恢复接口;看规则 `CapStack-RecoveryCron*` 的 `FailedInvocations` 和 cap-web 日志的 `[desktop-segments-recovery]` |
 | Chrome 插件提示 Could not reach Cap (400) | 插件 ID 不是商店版。自己打包的插件要把 `CAP_CHROME_EXTENSION_ID` 改成它的 ID |
 
 cap-web 的日志在 CloudWatch Logs 里,日志组名以 `CapStack-ComputeWebTaskweb` 开头。

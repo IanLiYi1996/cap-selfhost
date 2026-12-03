@@ -125,6 +125,7 @@ describe("Compute", () => {
 			"DATABASE_URL",
 			"CLOUDFRONT_KEYPAIR_PRIVATE_KEY",
 			"OIDC_CLIENT_SECRET",
+			"CRON_SECRET",
 		];
 		const containers = taskDefs().flatMap(
 			(def) =>

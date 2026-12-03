@@ -2,6 +2,7 @@ import * as cdk from "aws-cdk-lib";
 import type { Construct } from "constructs";
 import { Auth, federationFromContext } from "./auth.js";
 import { Compute } from "./compute.js";
+import { RecoveryCron } from "./cron.js";
 import { Database } from "./database.js";
 import { FrontDoor } from "./frontdoor.js";
 import { Network } from "./network.js";
@@ -44,6 +45,13 @@ export class CapStack extends cdk.Stack {
 			auth,
 			webRepository: registry.web,
 			mediaServerRepository: registry.mediaServer,
+		});
+
+		new RecoveryCron(this, "RecoveryCron", {
+			appUrl: frontDoor.appUrl,
+			cronSecret: secrets.cronSecret,
+			// With -c skipTasks=true nothing serves the routes yet.
+			enabled: this.node.tryGetContext("skipTasks") !== "true",
 		});
 
 		const whisper = new WhisperTask(this, "Whisper", {
