@@ -137,13 +137,37 @@ type UploadedPart = {
 	size: number;
 };
 
+const X264_PRESETS = [
+	"ultrafast",
+	"superfast",
+	"veryfast",
+	"faster",
+	"fast",
+	"medium",
+	"slow",
+] as const;
+export type X264Preset = (typeof X264_PRESETS)[number];
+
+/**
+ * The libx264 preset for a full transcode when a request names none.
+ * MEDIA_SERVER_X264_PRESET trades file size for speed: a CPU-only host
+ * encodes 1080p60 at about a third of real time with medium, which a long
+ * recording cannot finish within the processing deadline.
+ */
+export function defaultX264Preset(
+	env: Record<string, string | undefined> = process.env,
+): X264Preset {
+	const value = env.MEDIA_SERVER_X264_PRESET?.trim().toLowerCase();
+	return X264_PRESETS.find((preset) => preset === value) ?? "medium";
+}
+
 export interface VideoProcessingOptions {
 	maxWidth?: number;
 	maxHeight?: number;
 	videoBitrate?: string;
 	audioBitrate?: string;
 	crf?: number;
-	preset?: "ultrafast" | "fast" | "medium" | "slow";
+	preset?: X264Preset;
 	remuxOnly?: boolean;
 	normalizeH264Level?: boolean;
 	timeoutMs?: number;
@@ -219,7 +243,7 @@ const DEFAULT_OPTIONS: Required<VideoProcessingOptions> = {
 	videoBitrate: "5M",
 	audioBitrate: "128k",
 	crf: 23,
-	preset: "medium",
+	preset: defaultX264Preset(),
 	remuxOnly: false,
 	normalizeH264Level: false,
 	timeoutMs: PROCESS_TIMEOUT_MS,

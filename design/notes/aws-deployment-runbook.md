@@ -421,6 +421,13 @@ Studio 模式和上传的视频没有实时字幕,只有录完后的批量转写
 - 网页的权限判断原本只认浏览器 cookie;`loadViewableVideo` / `loadMaterialsAccess` / `searchKnowledge`
   现在可以传入 `viewer`(MCP 已认证的用户)。
 
+## 媒体服务器规格
+
+AV1 等非 H.264 上传要在 CPU 上完整转码。2 核 + libx264 `medium` 时 1080p60 实测约 0.33 倍实时、
+一次只能转一个,超过 2 小时处理上限(`MAX_PROCESS_TIMEOUT_MS`)必然失败(77 分钟和 3 小时的 AV1 录屏都卡住过)。
+现为 8 核 16 GB,`MEDIA_SERVER_X264_PRESET=veryfast`,可同时转 4 个;新规格下的速度还没实测。
+转码超时不在自动恢复(见 EventBridge 定时任务)认的可恢复错误里,这类视频要在分享页点 Retry。
+
 ## 已知的坑
 
 **Service Connect 只认 deployment 创建时已存在的端点。** cap-web 调 media-server(`media-server:3456`),
