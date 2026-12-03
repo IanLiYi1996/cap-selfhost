@@ -82,6 +82,10 @@ export const startLiveSessionSchema = z.object({
 				.array(z.string().regex(/^[a-z]{2}-[A-Z]{2}$/))
 				.min(1)
 				.max(5),
+			vocabularyNames: z
+				.array(z.string().regex(/^[0-9a-zA-Z._-]{1,200}$/))
+				.max(5)
+				.optional(),
 		}),
 	]),
 	contextSeconds: z.number().min(0).max(60),

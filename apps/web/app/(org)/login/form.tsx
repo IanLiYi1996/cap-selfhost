@@ -322,6 +322,23 @@ export function LoginForm() {
 		});
 	}, [cancelGoogleOneTap, getNextPath]);
 
+	// Cognito's own username and password page, for people who cannot pass
+	// the upstream identity provider on a device (a phone, say).
+	const handleOidcPasswordSignIn = useCallback(() => {
+		cancelGoogleOneTap();
+		const nextPath = getNextPath();
+		trackEvent("auth_started", {
+			method: "oidc_password",
+			is_signup: false,
+			auth_surface: "login",
+		});
+		signIn(
+			"oidc",
+			{ ...(nextPath ? { callbackUrl: nextPath } : {}) },
+			{ identity_provider: "COGNITO" },
+		);
+	}, [cancelGoogleOneTap, getNextPath]);
+
 	const handleWorkosSignIn = useCallback(
 		(identifier: string, connectionId?: string) => {
 			if (workosSignInPending.current) return;
@@ -382,6 +399,9 @@ export function LoginForm() {
 		}
 
 		if (searchParams?.get("mobileProvider") === "oidc") {
+			// With a password option the app's sign-in offers both instead of
+			// going straight to the identity provider.
+			if (publicEnv.oidcPasswordSignIn) return;
 			if (mobileOidcSignInStarted.current) return;
 			mobileOidcSignInStarted.current = true;
 			handleOidcSignIn();
@@ -409,6 +429,7 @@ export function LoginForm() {
 		handleGoogleSignIn,
 		handleOidcSignIn,
 		handleWorkosSignIn,
+		publicEnv.oidcPasswordSignIn,
 		searchParams,
 	]);
 
@@ -594,6 +615,7 @@ export function LoginForm() {
 											oauthError={oauthError}
 											handleGoogleSignIn={handleGoogleSignIn}
 											handleOidcSignIn={handleOidcSignIn}
+											handleOidcPasswordSignIn={handleOidcPasswordSignIn}
 											passkeySupported={passkeySupported}
 											passkeyLoading={passkeyLoading}
 											handlePasskeySignIn={handlePasskeySignIn}
@@ -698,6 +720,7 @@ const NormalLogin = ({
 	oauthError,
 	handleGoogleSignIn,
 	handleOidcSignIn,
+	handleOidcPasswordSignIn,
 	passkeySupported,
 	passkeyLoading,
 	handlePasskeySignIn,
@@ -710,6 +733,7 @@ const NormalLogin = ({
 	oauthError: boolean;
 	handleGoogleSignIn: () => void;
 	handleOidcSignIn: () => void;
+	handleOidcPasswordSignIn: () => void;
 	passkeySupported: boolean;
 	passkeyLoading: boolean;
 	handlePasskeySignIn: () => void;
@@ -836,6 +860,18 @@ const NormalLogin = ({
 							>
 								<LucideArrowUpRight size={20} />
 								Login with {publicEnv.oidcName}
+							</MotionButton>
+						)}
+						{publicEnv.oidcAuthAvailable && publicEnv.oidcPasswordSignIn && (
+							<MotionButton
+								variant="white"
+								type="button"
+								className="w-full"
+								layout
+								onClick={handleOidcPasswordSignIn}
+								disabled={loading || emailSent}
+							>
+								Login with a password
 							</MotionButton>
 						)}
 						{publicEnv.workosAuthAvailable && (

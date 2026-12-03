@@ -1242,6 +1242,9 @@ export const mcpOAuthCodes = mysqlTable(
 		codeChallenge: varchar("codeChallenge", { length: 64 }).notNull(),
 		redirectUri: varchar("redirectUri", { length: 512 }).notNull(),
 		resource: varchar("resource", { length: 512 }).notNull(),
+		// Space-separated; null is a grant from before scopes were recorded,
+		// which was caps:read.
+		scope: varchar("scope", { length: 64 }),
 		expiresAt: timestamp("expiresAt").notNull(),
 		consumedAt: timestamp("consumedAt"),
 		createdAt: timestamp("createdAt").notNull().defaultNow(),
@@ -1261,6 +1264,7 @@ export const mcpOAuthTokens = mysqlTable(
 		clientId: varchar("clientId", { length: 128 }).notNull(),
 		familyId: nanoId("familyId").notNull(),
 		resource: varchar("resource", { length: 512 }).notNull(),
+		scope: varchar("scope", { length: 64 }),
 		accessHash: varchar("accessHash", { length: 64 }).notNull(),
 		refreshHash: varchar("refreshHash", { length: 64 }).notNull(),
 		accessExpiresAt: timestamp("accessExpiresAt").notNull(),

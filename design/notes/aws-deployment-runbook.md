@@ -240,6 +240,23 @@ mysql://capadmin:<urlencoded-password>@<aurora-endpoint>:3306/cap?ssl=Amazon%20R
   画面时间线的抽关键帧(`TASK_MODE=keyframes`)也还靠它。
 - 用户自配 S3 桶的视频同 Whisper 一样不支持(输入输出都按本桶读写)。
 
+### 自定义词典(组织设置 → Transcription)
+
+中英混说的弱点靠组织级词典补:owner / admin 在 **Organization Settings → Transcription** 里一行写一个词,
+`读法 -> 显示为` 改写法(数字和符号只能放 `->` 右边,如 `五-G -> 5G`、`C-plus-plus -> C++`)。
+代码:`apps/web/lib/transcribe-vocabulary.ts`(解析、按语言拆分、生成表格格式文件,纯函数有单测)、
+`lib/transcribe-vocabulary-store.ts`(S3 + Transcribe API)、`app/api/organization/transcription-vocabulary/`。
+
+- 每种候选语言一个 Transcribe 词典 `cap-vocab-<orgId>-<语言>`;原文和词典文件在系统桶
+  `system/transcribe-vocabulary/<orgId>/`。含汉字的词只进中文词典,纯拉丁字母的词进所有语言(中文词典接受
+  英文词,实测 GraphRAG、Agent 都能 READY)。保存后状态 PENDING 几分钟再变 READY,期间不能再改。
+- **批量转写**:开任务时只用 READY 的词典,经 `LanguageIdSettings` 按语言挂;只有中文词典、识别出英文也照常
+  完成(实测)。**只对新转写生效**,已有转写要按上面"强制重转"重做。
+- **实时字幕**:Transcribe Streaming 在识别出的语言没有对应词典时**整条流失败**,所以只有每种候选语言都有词典
+  时才传 `VocabularyNames`(设置页会提示加一个英文词)。
+- IAM:`CreateVocabulary` 无资源类型,只能 `*`;Get / Update / Delete 收窄到 `vocabulary/cap-vocab-*`。
+  Transcribe 用任务角色自己的 S3 权限读词典文件。
+
 ## 视频问答(Ask 标签页)
 
 分享页的 Ask 标签页基于视频内容回答问题,回答里的 `[mm:ss]` 可点击跳转。全部是 fork 自有代码:
@@ -384,6 +401,25 @@ Studio 模式和上传的视频没有实时字幕,只有录完后的批量转写
 - **重新部署 media-server 可能打断正在进行的实时字幕**:旧任务 release 时 web 会先尝试把会话交给新的
   media-server 任务(从游标续上);新任务还没就绪就落到 workflow,而 workflow 没有 AssemblyAI key 会直接结束
   实时字幕。录制本身和录完后的批量转写不受影响。
+
+## MCP:让用户自己的 agent 上传、下载和查询
+
+`https://<实例>/api/mcp`(Streamable HTTP,OAuth 2.1 + 动态注册,上游自带的只读 MCP 扩展而来)。
+接入:`claude mcp add --transport http cap https://<实例>/api/mcp`,首次调用时浏览器里登录 Cap
+(接了公司 IdP 的实例走那个 IdP)并点 Authorize。代码:`apps/web/lib/mcp-server.ts`(工具注册)、`lib/mcp-files.ts`
+(上传下载、资料、知识库)、`lib/mcp-data.ts`(列表、转写)、`lib/mcp-auth.ts`(OAuth)。
+
+- **权限**:`caps:read`(读)和 `caps:write`(上传)。令牌的 scope 记在 `mcp_oauth_tokens.scope`
+  (迁移 `0066`),旧令牌为 NULL,按只读处理;只读令牌根本看不到写工具。授权页按 scope 显示不同说明。
+- **读工具**:`caps_list`、`caps_get`(含上传阶段和处理进度)、`caps_context`、`caps_transcript`(全文分页)、
+  `caps_download`(MP4 和 VTT 的一小时下载链接)、`caps_materials`、`caps_material_text`、`knowledge_search`。
+  录像类工具只限本人拥有的;资料和知识库按分享页的可见规则,和网页一致。
+- **写工具**:`caps_upload_start` → agent 用返回的 curl 把文件 PUT 到预签名 URL → `caps_upload_complete`
+  触发服务端处理(转码、转写、总结),和网页"上传"同一条路(`lib/server-processing-upload.ts`)。
+  资料同理:`caps_material_upload_start` 给一个暂存区的 PUT URL,`..._complete` 读出来走网页同样的
+  `uploadMaterial`,再删暂存文件。字节从不经过 MCP 请求本身。
+- 网页的权限判断原本只认浏览器 cookie;`loadViewableVideo` / `loadMaterialsAccess` / `searchKnowledge`
+  现在可以传入 `viewer`(MCP 已认证的用户)。
 
 ## 已知的坑
 

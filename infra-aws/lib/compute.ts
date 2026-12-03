@@ -113,6 +113,32 @@ export class Compute extends Construct {
 				],
 			}),
 		);
+		// Organizations' custom vocabularies (cap-vocab-<orgId>-<language>).
+		// CreateVocabulary has no resource type; the rest are scoped by name.
+		// Transcribe reads the vocabulary file from the recordings bucket with
+		// this role's own S3 access.
+		this.taskRole.addToPolicy(
+			new iam.PolicyStatement({
+				actions: ["transcribe:CreateVocabulary"],
+				resources: ["*"],
+			}),
+		);
+		this.taskRole.addToPolicy(
+			new iam.PolicyStatement({
+				actions: [
+					"transcribe:GetVocabulary",
+					"transcribe:UpdateVocabulary",
+					"transcribe:DeleteVocabulary",
+				],
+				resources: [
+					cdk.Stack.of(this).formatArn({
+						service: "transcribe",
+						resource: "vocabulary",
+						resourceName: "cap-vocab-*",
+					}),
+				],
+			}),
+		);
 		// Live captions: Transcribe Streaming on the media server, Translate on
 		// the web app. Neither action has a resource type to scope by.
 		this.taskRole.addToPolicy(

@@ -6,7 +6,7 @@ import type { Video } from "@cap/web-domain";
 import { inArray } from "drizzle-orm";
 import { runPromise } from "@/lib/server";
 import type { Bucket } from "@/lib/video-materials/storage";
-import { loadViewableVideo } from "@/lib/video-qa/access";
+import { loadViewableVideo, type Viewer } from "@/lib/video-qa/access";
 import { effectiveSettings } from "@/lib/video-qa/ask";
 import { decodeStorageVideo } from "@/lib/video-storage";
 import type { KnowledgeKind } from "./chunks";
@@ -34,6 +34,7 @@ export type ViewableMeeting = {
  */
 export async function loadViewableMeetings(
 	videoIds: readonly string[],
+	viewer?: Viewer,
 ): Promise<Map<string, ViewableMeeting>> {
 	const ids = [...new Set(videoIds)];
 	const meetings = new Map<string, ViewableMeeting>();
@@ -59,7 +60,7 @@ export async function loadViewableMeetings(
 		ids
 			.filter((id) => existing.has(id))
 			.map(async (id) => {
-				const video = await loadViewableVideo(id as Video.VideoId);
+				const video = await loadViewableVideo(id as Video.VideoId, viewer);
 				if (!video || video.isScreenshot) return;
 				const settings = await effectiveSettings(video);
 				if (settings.disableTranscript) return;
@@ -98,6 +99,7 @@ export async function searchKnowledge(options: {
 	perMeeting?: number;
 	refPrefix?: string;
 	withThumbnails?: boolean;
+	viewer?: Viewer;
 }): Promise<SearchResponse> {
 	const filter: VectorFilter = options.kinds?.length
 		? {
@@ -109,7 +111,10 @@ export async function searchKnowledge(options: {
 		filter,
 		topK: options.topK ?? 60,
 	});
-	const meetings = await loadViewableMeetings(hits.map((hit) => hit.videoId));
+	const meetings = await loadViewableMeetings(
+		hits.map((hit) => hit.videoId),
+		options.viewer,
+	);
 	const infos = new Map(
 		[...meetings].map(([id, meeting]) => [id, meeting.info] as const),
 	);

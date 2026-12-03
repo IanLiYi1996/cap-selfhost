@@ -3,6 +3,7 @@ import Foundation
 import Observation
 import os
 import UIKit
+import WebKit
 
 nonisolated final class AppServices: Sendable {
     let server: CapServer
@@ -314,6 +315,11 @@ final class AppModel {
         await services.images.removeAll()
         URLCache.shared.removeAllCachedResponses()
         HTTPCookieStorage.shared.removeCookies(since: .distantPast)
+        // The in-app web pages' sign-in.
+        await WKWebsiteDataStore.default().removeData(
+            ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(),
+            modifiedSince: .distantPast
+        )
         let temporary = FileManager.default.temporaryDirectory
         if let items = try? FileManager.default.contentsOfDirectory(at: temporary, includingPropertiesForKeys: nil) {
             for item in items { try? FileManager.default.removeItem(at: item) }

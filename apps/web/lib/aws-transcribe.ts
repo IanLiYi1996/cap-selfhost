@@ -103,6 +103,31 @@ export function transcribeLanguageSettings(
 	return { IdentifyLanguage: true, LanguageOptions: candidates };
 }
 
+/**
+ * Vocabularies for a job, by language. With language identification each
+ * candidate language names its own vocabulary; Transcribe uses the one for
+ * the language it detects.
+ */
+export function vocabularyJobSettings(
+	settings: ReturnType<typeof transcribeLanguageSettings>,
+	vocabularies: Record<string, string>,
+):
+	| { Settings: { VocabularyName: string } }
+	| { LanguageIdSettings: Record<string, { VocabularyName: string }> }
+	| Record<string, never> {
+	if ("LanguageCode" in settings) {
+		const name = vocabularies[settings.LanguageCode];
+		return name ? { Settings: { VocabularyName: name } } : {};
+	}
+	const entries = settings.LanguageOptions.flatMap((language) => {
+		const name = vocabularies[language];
+		return name ? [[language, { VocabularyName: name }] as const] : [];
+	});
+	return entries.length > 0
+		? { LanguageIdSettings: Object.fromEntries(entries) }
+		: {};
+}
+
 const toNumber = (value: unknown): number | null => {
 	const parsed = typeof value === "string" ? Number(value) : value;
 	return typeof parsed === "number" && Number.isFinite(parsed) ? parsed : null;
@@ -196,6 +221,8 @@ export async function runTranscribeJob(params: {
 	outputKey: string;
 	jobName: string;
 	language: string;
+	/** READY vocabularies by language code. */
+	vocabularies?: Record<string, string>;
 	readOutput: () => Promise<string | null>;
 	maxWaitMs: number;
 }): Promise<WhisperResult> {
@@ -235,6 +262,10 @@ export async function runTranscribeJob(params: {
 						IdentifyLanguage: true,
 						LanguageOptions: settings.LanguageOptions as LanguageCode[],
 					};
+		const vocabulary = vocabularyJobSettings(
+			settings,
+			params.vocabularies ?? {},
+		);
 		try {
 			await client.send(
 				new StartTranscriptionJobCommand({
@@ -245,8 +276,17 @@ export async function runTranscribeJob(params: {
 					Settings: {
 						ShowSpeakerLabels: true,
 						MaxSpeakerLabels: MAX_SPEAKER_LABELS,
+						...("Settings" in vocabulary ? vocabulary.Settings : {}),
 					},
 					...languageSettings,
+					...("LanguageIdSettings" in vocabulary
+						? {
+								LanguageIdSettings: vocabulary.LanguageIdSettings as Record<
+									LanguageCode,
+									{ VocabularyName: string }
+								>,
+							}
+						: {}),
 				}),
 			);
 			console.log(`[aws-transcribe] Started ${params.jobName}`);

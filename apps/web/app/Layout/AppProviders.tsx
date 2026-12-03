@@ -39,6 +39,7 @@ export async function AppProviders({ children }: PropsWithChildren) {
 									serverEnv().OIDC_CLIENT_SECRET
 								),
 								oidcName: serverEnv().OIDC_NAME || "SSO",
+								oidcPasswordSignIn: Boolean(serverEnv().OIDC_IDENTITY_PROVIDER),
 							}}
 						>
 							<ReactQueryProvider>

@@ -120,6 +120,7 @@ enum AppTab: Hashable {
     case caps
     case record
     case analytics
+    case knowledge
     case settings
 }
 
@@ -145,6 +146,7 @@ enum Route: Hashable {
     case organization
     case notifications
     case deleteAccount
+    case web(WebDestination)
 }
 
 struct MainTabView: View {
@@ -156,6 +158,7 @@ struct MainTabView: View {
     @State private var homePath: [Route] = []
     @State private var analyticsPath: [Route] = []
     @State private var settingsPath: [Route] = []
+    @State private var knowledgePath: [Route] = []
     @State private var recorder: RecorderRequest?
     @State private var capModels = CapDetailModels()
     @State private var heldLayout: CapsLayout?
@@ -167,7 +170,7 @@ struct MainTabView: View {
     }
 
     private var openRoutes: [Route] {
-        homePath + analyticsPath + settingsPath
+        homePath + analyticsPath + knowledgePath + settingsPath
     }
 
     var body: some View {
@@ -284,6 +287,13 @@ struct MainTabView: View {
                         .navigationDestination(for: Route.self, destination: destination)
                 }
             }
+            Tab("Knowledge", systemImage: "books.vertical.fill", value: AppTab.knowledge) {
+                NavigationStack(path: $knowledgePath) {
+                    WebScreen(destination: .knowledge)
+                        .usageScreen("knowledge")
+                        .navigationDestination(for: Route.self, destination: destination)
+                }
+            }
             Tab("Settings", systemImage: "gearshape.fill", value: AppTab.settings) {
                 NavigationStack(path: $settingsPath) {
                     SettingsView()
@@ -317,6 +327,8 @@ struct MainTabView: View {
             NotificationSettingsView()
         case .deleteAccount:
             DeleteAccountView()
+        case let .web(destination):
+            WebScreen(destination: destination)
         }
     }
 }

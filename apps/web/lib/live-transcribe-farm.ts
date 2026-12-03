@@ -26,6 +26,8 @@ import {
 	liveSessionMatches,
 	readLiveTranscript,
 } from "@/lib/live-transcribe-runner";
+import { streamingVocabularyNames } from "@/lib/transcribe-vocabulary";
+import { readyVocabularies } from "@/lib/transcribe-vocabulary-store";
 import { decodeStorageVideo } from "@/lib/video-storage";
 import { runWorkflowPromise } from "@/lib/workflow-runtime";
 
@@ -266,6 +268,9 @@ export async function startFarmLiveTranscription(
 			artifact,
 		});
 		const webhookBaseUrl = env.MEDIA_SERVER_WEBHOOK_URL || env.WEB_URL;
+		const languageOptions = streamingLanguageOptions(
+			env.TRANSCRIBE_LANGUAGE_OPTIONS,
+		);
 		const body = JSON.stringify({
 			videoId,
 			session,
@@ -276,8 +281,10 @@ export async function startFarmLiveTranscription(
 			asr: isAwsLiveTranscription()
 				? {
 						provider: "aws-transcribe",
-						languageOptions: streamingLanguageOptions(
-							env.TRANSCRIBE_LANGUAGE_OPTIONS,
+						languageOptions,
+						vocabularyNames: streamingVocabularyNames(
+							languageOptions,
+							await readyVocabularies(row.video.orgId),
 						),
 					}
 				: {

@@ -112,7 +112,7 @@ describe("MCP OAuth authorization", () => {
 			expect(isMcpRedirectUri(uri)).toBe(false);
 	});
 
-	it("binds authorization to PKCE S256, read scope, and the exact resource", () => {
+	it("binds authorization to PKCE S256, known scopes including read, and the exact resource", () => {
 		expect(
 			parseMcpAuthorizationRequest(validRequest(), resource),
 		).toMatchObject({
@@ -120,9 +120,17 @@ describe("MCP OAuth authorization", () => {
 			resource,
 			codeChallenge: challenge,
 		});
+		const withWrite = validRequest();
+		withWrite.set("scope", "caps:write caps:read");
+		expect(parseMcpAuthorizationRequest(withWrite, resource)?.scopes).toEqual([
+			"caps:read",
+			"caps:write",
+		]);
 		for (const [key, value] of [
 			["code_challenge_method", "plain"],
-			["scope", "caps:read caps:write"],
+			["scope", "caps:write"],
+			["scope", "caps:read caps:delete"],
+			["scope", ""],
 			["resource", "https://cap.so/api/v1"],
 			["redirect_uri", "https://attacker.example/callback#fragment"],
 		] as const) {

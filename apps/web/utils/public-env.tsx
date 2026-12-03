@@ -9,6 +9,8 @@ type PublicEnvContext = {
 	workosAuthAvailable: boolean;
 	oidcAuthAvailable: boolean;
 	oidcName: string;
+	/** The OIDC issuer is a broker (Cognito) that also keeps password accounts. */
+	oidcPasswordSignIn: boolean;
 };
 
 const Context = createContext<PublicEnvContext | null>(null);

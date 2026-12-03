@@ -307,6 +307,10 @@ struct CapDetailView: View {
         }
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
+                // Ask, Materials and live captions are web pages, shown in the app signed in.
+                NavigationLink(value: Route.web(.cap(target.id))) {
+                    Label("Ask & Materials", systemImage: "sparkles")
+                }
                 if let url = SafeURL.web(detail.shareUrl) {
                     ShareLink(item: url, subject: Text(detail.cap.title)) {
                         Label("Share", systemImage: "square.and.arrow.up")
