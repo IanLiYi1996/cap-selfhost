@@ -301,6 +301,23 @@ export function parseIndexManifest(raw: string | null): IndexManifest {
 	}
 }
 
+// Keys come from start times, and the visual timeline can emit zero-length
+// segments that share a start. S3 Vectors rejects a PutVectors call that
+// repeats a key, which left the whole meeting out of the index. Later
+// duplicates get a `#n` suffix so every chunk is kept and keys that were
+// already unique stay the same.
+export function withUniqueKeys(
+	chunks: readonly KnowledgeChunk[],
+): KnowledgeChunk[] {
+	const used = new Set<string>();
+	return chunks.map((chunk) => {
+		let key = chunk.key;
+		for (let n = 1; used.has(key); n++) key = `${chunk.key}#${n}`;
+		used.add(key);
+		return key === chunk.key ? chunk : { ...chunk, key };
+	});
+}
+
 export function planIndexUpdate(
 	previous: IndexManifest,
 	chunks: readonly KnowledgeChunk[],

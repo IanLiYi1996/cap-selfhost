@@ -9,6 +9,7 @@ import {
 	TRANSCRIPT_CHUNK_SECONDS,
 	transcriptChunks,
 	visualChunks,
+	withUniqueKeys,
 } from "@/lib/knowledge/chunks";
 import type { LoadedMaterial } from "@/lib/video-materials/context";
 import type { FramesIndex } from "@/lib/video-qa/artifacts";
@@ -140,6 +141,40 @@ describe("materialChunks", () => {
 			page: 1,
 		});
 		expect(chunks[2]?.text.endsWith("。")).toBe(true);
+	});
+});
+
+describe("withUniqueKeys", () => {
+	const stalled = [
+		{ start: 2250, end: 2394, description: "等待入会", screenText: [] },
+		{ start: 2394, end: 2394, description: "日历提醒弹出", screenText: [] },
+		{ start: 2394, end: 2394, description: "提醒已消失", screenText: [] },
+	];
+
+	it("keeps both segments that share a start, under distinct keys", () => {
+		const chunks = withUniqueKeys(visualChunks("v1", stalled));
+		expect(chunks.map((c) => c.key)).toEqual([
+			"v1:visual:2250000",
+			"v1:visual:2394000",
+			"v1:visual:2394000#1",
+		]);
+		expect(chunks.map((c) => c.text)).toEqual([
+			"等待入会",
+			"日历提醒弹出",
+			"提醒已消失",
+		]);
+	});
+
+	it("leaves keys that are already unique untouched", () => {
+		const chunks = transcriptChunks("v1", [cue(0, "a"), cue(200, "b")]);
+		expect(withUniqueKeys(chunks)).toEqual(chunks);
+	});
+
+	it("gives the index plan one manifest entry per chunk", () => {
+		const chunks = withUniqueKeys(visualChunks("v1", stalled));
+		const plan = planIndexUpdate(parseIndexManifest(null), chunks, "org");
+		expect(plan.upsert).toHaveLength(3);
+		expect(Object.keys(plan.manifest.chunks)).toHaveLength(3);
 	});
 });
 
