@@ -46,14 +46,35 @@ export class FrontDoor extends Construct {
 			);
 		}
 
+		const albSubnets: ec2.SubnetSelection = {
+			subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS,
+		};
 		this.alb = new elbv2.ApplicationLoadBalancer(this, "Alb", {
 			vpc: props.vpc,
 			internetFacing: false,
 			securityGroup: albSecurityGroup,
-			vpcSubnets: { subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS },
+			vpcSubnets: albSubnets,
 			// 与 packages/database/auth/auth-options.ts:20 的 maxDuration = 120
 			// 对齐，登录流程需要这么长
 			idleTimeout: cdk.Duration.seconds(120),
+		});
+
+		// VPC Block Public Access treats CloudFront VPC origin traffic as internet
+		// ingress and drops it once every subnet the origin sits in is blocked,
+		// so the whole site answers 5xx. Ingress-only mode honours only
+		// bidirectional exclusions. These subnets route to the internet through
+		// the NAT gateway only, so the exclusion opens no other inbound path.
+		props.vpc.selectSubnets(albSubnets).subnets.forEach((subnet, index) => {
+			new ec2.CfnVPCBlockPublicAccessExclusion(this, `BpaExclusion${index}`, {
+				subnetId: subnet.subnetId,
+				internetGatewayExclusionMode: "allow-bidirectional",
+				tags: [
+					{
+						key: "Purpose",
+						value: "CloudFront VPC origin for the Cap load balancer",
+					},
+				],
+			});
 		});
 
 		this.listener = this.alb.addListener("Http", {

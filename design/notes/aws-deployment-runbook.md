@@ -438,6 +438,16 @@ media-server 回调 cap-web(`cap-web:3000`,处理进度和实时字幕的 webhoo
 `Preverification skipped … fetch failed`),或 media-server 回调失败。处理:对受影响的服务
 `aws ecs update-service --force-new-deployment`。新增服务间调用时也要记得这一点。
 
+**VPC Block Public Access 会挡掉 CloudFront VPC origin。** BPA 把经 VPC origin 进来的流量当作公网入站;
+origin(内部 ALB)所在的子网全部被挡时,CloudFront 丢弃请求,整站 5xx,经 CloudFront 调用的定时恢复任务也一起失败。
+`infra-aws/lib/frontdoor.ts` 给 ALB 所在的每个子网建一个双向排除(`allow-bidirectional`,ingress-only
+模式只认这种),排除随栈创建和删除。这些是私有子网,只经 NAT 出网,没有 IGW 路由和公网 IP,排除不会多出别的入站路径;
+ALB 安全组仍然只放行 CloudFront 的 service SG。注意这两个子网里也有 ECS 任务和 Aurora;更窄的做法是给 ALB
+单独建子网只排除那两个,但要把 ALB 和 VPC origin 的 ENI 迁过去,未验证过不会断流,暂不做。
+不要在控制台或 CLI 手动给这些子网另建排除:手动建的不归栈管理,删栈时不会清理,也可能和栈里的排除冲突。
+排查:`aws ec2 describe-vpc-block-public-access-options` 看模式,
+`aws ec2 describe-vpc-block-public-access-exclusions --max-results 10` 看排除状态。
+
 **上游的恢复逻辑靠定时任务触发,自建部署用 EventBridge 代替 Vercel Cron。** 桌面端录制自动重试 5 次仍失败后,
 处理任务停在 `source-blocked` / `processing-retry-exhausted`,只有 `/api/cron/finalize-stale-desktop-segments`
 和 `/api/cron/recover-failed-video-processing` 会把它们捡回来;上游在 `apps/web/vercel.json` 里定时调用,
