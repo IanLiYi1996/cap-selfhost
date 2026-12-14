@@ -18,6 +18,7 @@ export class CapStack extends cdk.Stack {
 		const network = new Network(this, "Network");
 		const frontDoor = new FrontDoor(this, "FrontDoor", {
 			vpc: network.vpc,
+			bpaExclusions: this.node.tryGetContext("bpaExclusions") === "true",
 		});
 
 		const storage = new Storage(this, "Storage", {
