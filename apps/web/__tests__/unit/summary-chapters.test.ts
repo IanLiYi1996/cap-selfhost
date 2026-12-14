@@ -25,6 +25,10 @@ vi.mock("@/app/s/[videoId]/_components/tabs/SummaryEditor", () => ({
 }));
 
 vi.mock("@/app/Layout/AuthContext", () => ({ useCurrentUser: () => null }));
+// The sidebar reads ?tab=materials&material=… links from knowledge search.
+vi.mock("next/navigation", () => ({
+	useSearchParams: () => new URLSearchParams(),
+}));
 vi.mock("@/app/s/[videoId]/_components/tabs/Activity", () => ({
 	Activity: () => null,
 }));

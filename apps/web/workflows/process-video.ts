@@ -4,13 +4,26 @@ import { serverEnv } from "@cap/env";
 import { Storage } from "@cap/web-backend/src/Storage/index";
 import { Video } from "@cap/web-domain";
 import { eq } from "drizzle-orm";
+import { Option } from "effect";
 import { FatalError, sleep } from "workflow";
 import { isAiGenerationEnabledForUser } from "@/lib/ai-generation-entitlement";
+import {
+	FREE_PLAN_DURATION_WEBHOOK_PARAM,
+	freePlanDurationExceededMessage,
+	getFreePlanDurationLimit,
+	isFreePlanDurationError,
+} from "@/lib/free-plan-duration";
 import { getMediaProcessingRejection } from "@/lib/media-processing-policy";
 import {
 	createMediaServerCapacityError,
 	isMediaServerCapacityError,
 } from "@/lib/media-server-backpressure";
+import {
+	isPrefetchSettled,
+	type ProgressiveArm,
+	progressiveArm,
+	progressivePrefetchKeys,
+} from "@/lib/progressive-processing";
 import { transcribeVideo } from "@/lib/transcribe";
 import { decodeStorageVideo } from "@/lib/video-storage";
 import { isTranscriptionConfigured } from "@/lib/whisper";
@@ -26,6 +39,7 @@ interface ProcessVideoWorkflowPayload {
 	userId: string;
 	rawFileKey: string;
 	bucketId: string | null;
+	prefetchToken?: string;
 }
 
 interface VideoProcessingResult {
@@ -39,6 +53,10 @@ interface VideoProcessingResult {
 	};
 }
 
+// A job can stop waiting for a prefetch that is still finishing, so its files
+// are deleted only once it has written its last one.
+const PREFETCH_SETTLE_CHECKS = 20;
+
 function getValidDuration(duration: number) {
 	return Number.isFinite(duration) && duration > 0 ? duration : undefined;
 }
@@ -48,7 +66,7 @@ export async function processVideoWorkflow(
 ): Promise<VideoProcessingResult> {
 	"use workflow";
 
-	const { videoId, userId, rawFileKey, bucketId } = payload;
+	const { videoId, userId, rawFileKey, bucketId, prefetchToken } = payload;
 
 	try {
 		await validateProcessingRequest(videoId, rawFileKey);
@@ -63,6 +81,7 @@ export async function processVideoWorkflow(
 						userId,
 						rawFileKey,
 						bucketId,
+						prefetchToken,
 					);
 					break;
 				} catch (error) {
@@ -95,6 +114,14 @@ export async function processVideoWorkflow(
 		}
 
 		await queueProcessedVideoTranscription(videoId);
+
+		if (prefetchToken) {
+			for (let check = 0; check < PREFETCH_SETTLE_CHECKS; check++) {
+				if (await prefetchSettled(videoId, rawFileKey, prefetchToken)) break;
+				await sleep("30s");
+			}
+			await deletePrefetchFiles(videoId, rawFileKey, prefetchToken);
+		}
 
 		return {
 			success: true,
@@ -180,6 +207,9 @@ async function startMediaServerProcessJob(
 		inputExtension: string;
 		audioLevels?: boolean;
 		importedOriginal?: boolean;
+		maxOutputSeconds?: number;
+		prefetch?: { manifestUrl: string; outputUrl: string };
+		progressiveArm?: ProgressiveArm;
 	},
 ): Promise<string> {
 	for (let attempt = 0; attempt < MEDIA_SERVER_START_MAX_ATTEMPTS; attempt++) {
@@ -263,6 +293,7 @@ async function processVideoOnMediaServer(
 	userId: string,
 	rawFileKey: string,
 	_bucketId: string | null,
+	prefetchToken?: string,
 ): Promise<void> {
 	"use step";
 
@@ -290,10 +321,32 @@ async function processVideoOnMediaServer(
 		throw new FatalError(rejection);
 	}
 
+	const freePlanLimitSeconds = await getFreePlanDurationLimit(video);
+
 	const videoDomain = decodeStorageVideo(video);
 
 	const [bucket] =
 		await Storage.getAccessForVideo(videoDomain).pipe(runWorkflowPromise);
+
+	const arm = progressiveArmForSource(videoDomain, bucket.provider, rawFileKey);
+	const prefetchKeys = prefetchToken
+		? progressivePrefetchKeys(userId, videoId, prefetchToken)
+		: null;
+	const prefetch =
+		arm === "prefetch" && prefetchKeys
+			? {
+					manifestUrl: await bucket
+						.getInternalSignedObjectUrl(prefetchKeys.manifest, {
+							expiresIn: MEDIA_SERVER_PRESIGNED_GET_EXPIRES_SECONDS,
+						})
+						.pipe(runWorkflowPromise),
+					outputUrl: await bucket
+						.getInternalSignedObjectUrl(prefetchKeys.output, {
+							expiresIn: MEDIA_SERVER_PRESIGNED_GET_EXPIRES_SECONDS,
+						})
+						.pipe(runWorkflowPromise),
+				}
+			: undefined;
 
 	const rawVideoUrl = await bucket
 		.getInternalSignedObjectUrl(rawFileKey, {
@@ -336,7 +389,18 @@ async function processVideoOnMediaServer(
 		)
 		.pipe(runWorkflowPromise);
 
-	const webhookUrl = `${webhookBaseUrl}/api/webhooks/media-server/progress?retryable=true`;
+	const [limitedUpload] =
+		freePlanLimitSeconds === null
+			? []
+			: await db()
+					.select({ startedAt: videoUploads.startedAt })
+					.from(videoUploads)
+					.where(eq(videoUploads.videoId, videoId as Video.VideoId));
+	const webhookUrl = `${webhookBaseUrl}/api/webhooks/media-server/progress?retryable=true${
+		freePlanLimitSeconds === null
+			? ""
+			: `&${FREE_PLAN_DURATION_WEBHOOK_PARAM}=${limitedUpload?.startedAt.getTime() ?? 0}`
+	}`;
 	const webhookSecret = serverEnv().MEDIA_SERVER_WEBHOOK_SECRET;
 
 	await db()
@@ -364,7 +428,26 @@ async function processVideoOnMediaServer(
 		importedOriginal:
 			video.metadata?.loomDeferredProcessing?.rawFileKey === rawFileKey ||
 			undefined,
+		...(freePlanLimitSeconds === null
+			? {}
+			: { maxOutputSeconds: freePlanLimitSeconds }),
+		...(prefetch ? { prefetch } : {}),
+		...(arm ? { progressiveArm: arm } : {}),
 	});
+}
+
+function progressiveArmForSource(
+	video: Pick<Video.Video, "id" | "bucketId" | "storageIntegrationId">,
+	provider: string,
+	rawFileKey: string,
+): ProgressiveArm | null {
+	const fileName = rawFileKey.split("/").pop() ?? "";
+	return provider === "s3" &&
+		fileName.startsWith("raw-upload.") &&
+		Option.isNone(video.bucketId) &&
+		Option.isNone(video.storageIntegrationId)
+		? progressiveArm(video.id)
+		: null;
 }
 
 async function saveMetadataAndComplete(
@@ -412,6 +495,70 @@ async function cleanupRawUpload(
 		await bucket.deleteObject(rawFileKey).pipe(runWorkflowPromise);
 	} catch (error) {
 		console.error("[process-video] Failed to delete raw upload", error);
+	}
+}
+
+async function prefetchStorage(
+	videoId: string,
+	rawFileKey: string,
+	prefetchToken: string,
+) {
+	const [video] = await db()
+		.select()
+		.from(videos)
+		.where(eq(videos.id, Video.VideoId.make(videoId)));
+	if (!video) return null;
+	const videoDomain = decodeStorageVideo(video);
+	const [bucket] =
+		await Storage.getAccessForVideo(videoDomain).pipe(runWorkflowPromise);
+	if (
+		progressiveArmForSource(videoDomain, bucket.provider, rawFileKey) !==
+		"prefetch"
+	)
+		return null;
+	return {
+		bucket,
+		keys: progressivePrefetchKeys(video.ownerId, videoId, prefetchToken),
+	};
+}
+
+async function prefetchSettled(
+	videoId: string,
+	rawFileKey: string,
+	prefetchToken: string,
+): Promise<boolean> {
+	"use step";
+
+	try {
+		const storage = await prefetchStorage(videoId, rawFileKey, prefetchToken);
+		if (!storage) return true;
+		const manifest = await storage.bucket
+			.getObject(storage.keys.manifest)
+			.pipe(runWorkflowPromise);
+		return isPrefetchSettled(Option.getOrNull(manifest));
+	} catch (error) {
+		console.error("[process-video] Failed to read prefetch manifest", error);
+		return true;
+	}
+}
+
+async function deletePrefetchFiles(
+	videoId: string,
+	rawFileKey: string,
+	prefetchToken: string,
+): Promise<void> {
+	"use step";
+
+	try {
+		const storage = await prefetchStorage(videoId, rawFileKey, prefetchToken);
+		if (!storage) return;
+		await Promise.all(
+			[storage.keys.manifest, storage.keys.output].map((key) =>
+				storage.bucket.deleteObject(key).pipe(runWorkflowPromise),
+			),
+		);
+	} catch (error) {
+		console.error("[process-video] Failed to delete prefetch files", error);
 	}
 }
 
@@ -465,7 +612,9 @@ async function setProcessingError(
 		.set({
 			phase: "error",
 			processingProgress: 0,
-			processingMessage: "Video processing failed",
+			processingMessage: isFreePlanDurationError(errorMessage)
+				? freePlanDurationExceededMessage
+				: "Video processing failed",
 			processingError: errorMessage,
 			updatedAt: new Date(),
 		})

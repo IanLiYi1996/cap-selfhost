@@ -11,10 +11,8 @@ import { start } from "workflow/api";
 import { queueKnowledgeIndex } from "@/lib/knowledge/queue";
 import { searchKnowledge } from "@/lib/knowledge/search";
 import { isKnowledgeEnabled } from "@/lib/knowledge/store";
-import {
-	createServerProcessingUpload,
-	startServerProcessing,
-} from "@/lib/server-processing-upload";
+import { startServerProcessing } from "@/lib/server-processing-start";
+import { createServerProcessingUpload } from "@/lib/server-processing-upload";
 import { materialKind } from "@/lib/video-materials/extract";
 import {
 	MAX_MATERIAL_BYTES,
