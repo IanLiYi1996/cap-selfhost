@@ -441,9 +441,13 @@ media-server 回调 cap-web(`cap-web:3000`,处理进度和实时字幕的 webhoo
 **VPC Block Public Access 会挡掉 CloudFront VPC origin。** BPA 把经 VPC origin 进来的流量当作公网入站;
 origin(内部 ALB)所在的子网全部被挡时,CloudFront 丢弃请求,整站 5xx,经 CloudFront 调用的定时恢复任务也一起失败。
 `infra-aws/lib/frontdoor.ts` 给 ALB 所在的每个子网建一个双向排除(`allow-bidirectional`,ingress-only
-模式只认这种),排除随栈创建和删除。这些是私有子网,只经 NAT 出网,没有 IGW 路由和公网 IP,排除不会多出别的入站路径;
+模式只认这种),排除随栈创建和删除。**只在账号开了 BPA 时才建**:`deploy.sh` 每次部署都读
+`describe-vpc-block-public-access-options`,模式不是 `off` 才传 `-c bpaExclusions=true`(直接用 `cdk deploy`
+要自己加)。没开 BPA 的账号不建,因为排除在那里不起作用,而组织的声明式策略可能禁止创建排除、让整个栈部署失败。这些是私有子网,只经 NAT 出网,没有 IGW 路由和公网 IP,排除不会多出别的入站路径;
 ALB 安全组仍然只放行 CloudFront 的 service SG。注意这两个子网里也有 ECS 任务和 Aurora;更窄的做法是给 ALB
 单独建子网只排除那两个,但要把 ALB 和 VPC origin 的 ENI 迁过去,未验证过不会断流,暂不做。
+**`block-bidirectional` 模式还会挡住 NAT 网关出公网**(ECS 访问 Bedrock、Transcribe 等都走 NAT),排除 ALB 的
+子网解决不了这一点;要么改用 `block-ingress`,要么另行给 NAT 网关所在的公有子网做排除(栈不做,`deploy.sh` 会提示)。
 不要在控制台或 CLI 手动给这些子网另建排除:手动建的不归栈管理,删栈时不会清理,也可能和栈里的排除冲突。
 排查:`aws ec2 describe-vpc-block-public-access-options` 看模式,
 `aws ec2 describe-vpc-block-public-access-exclusions --max-results 10` 看排除状态。

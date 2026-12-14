@@ -7,6 +7,12 @@ import { Construct } from "constructs";
 
 export interface FrontDoorProps {
 	readonly vpc: ec2.Vpc;
+	/**
+	 * Exclude the load balancer's subnets from VPC Block Public Access. Only
+	 * for accounts that turn BPA on (deploy.sh checks): elsewhere the exclusion
+	 * does nothing, and an organization policy may forbid creating one.
+	 */
+	readonly bpaExclusions?: boolean;
 }
 
 export class FrontDoor extends Construct {
@@ -64,7 +70,10 @@ export class FrontDoor extends Construct {
 		// so the whole site answers 5xx. Ingress-only mode honours only
 		// bidirectional exclusions. These subnets route to the internet through
 		// the NAT gateway only, so the exclusion opens no other inbound path.
-		props.vpc.selectSubnets(albSubnets).subnets.forEach((subnet, index) => {
+		const bpaSubnets = props.bpaExclusions
+			? props.vpc.selectSubnets(albSubnets).subnets
+			: [];
+		bpaSubnets.forEach((subnet, index) => {
 			new ec2.CfnVPCBlockPublicAccessExclusion(this, `BpaExclusion${index}`, {
 				subnetId: subnet.subnetId,
 				internetGatewayExclusionMode: "allow-bidirectional",

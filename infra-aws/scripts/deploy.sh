@@ -100,6 +100,25 @@ else
 	rm -f "$FED_FILE.tmp"
 fi
 
+# VPC Block Public Access drops CloudFront VPC origin traffic, so the load
+# balancer's subnets are excluded from it, but only in accounts that turn it
+# on: elsewhere an exclusion does nothing, and organization policy may forbid
+# creating one. Checked on every deploy, so turning BPA on or off is followed.
+BPA_CONTEXT=()
+BPA_MODE="$(aws ec2 describe-vpc-block-public-access-options \
+	--query VpcBlockPublicAccessOptions.InternetGatewayBlockMode --output text 2>/dev/null || echo unknown)"
+case "$BPA_MODE" in
+off) ;;
+block-ingress | block-bidirectional)
+	BPA_CONTEXT=(-c bpaExclusions=true)
+	note "VPC Block Public Access is $BPA_MODE: excluding the load balancer's subnets"
+	if [ "$BPA_MODE" = block-bidirectional ]; then
+		note "warning: bidirectional mode also blocks the NAT gateway's way out (Bedrock, Transcribe); see DEPLOY.md"
+	fi
+	;;
+*) note "could not read VPC Block Public Access ($BPA_MODE); creating no exclusions" ;;
+esac
+
 for model in us.anthropic.claude-sonnet-5-5 us.anthropic.claude-opus-5-5; do
 	if aws bedrock-runtime converse --model-id "$model" \
 		--messages '[{"role":"user","content":[{"text":"ok"}]}]' \
@@ -155,7 +174,7 @@ resource() {
 		--query "StackResources[?ResourceType=='$1'].PhysicalResourceId" --output text
 }
 deploy_stack() {
-	cdk deploy "$STACK" --require-approval never --outputs-file outputs.json ${FED_CONTEXT[@]+"${FED_CONTEXT[@]}"} "$@"
+	cdk deploy "$STACK" --require-approval never --outputs-file outputs.json ${FED_CONTEXT[@]+"${FED_CONTEXT[@]}"} ${BPA_CONTEXT[@]+"${BPA_CONTEXT[@]}"} "$@"
 	# cdk deploy can exit 0 without deploying (eg. a concurrent cdk.out reader),
 	# so trust the stack status, not the exit code.
 	case "$(stack_status "$STACK")" in
