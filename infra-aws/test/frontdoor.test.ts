@@ -5,13 +5,19 @@ import { CapStack } from "../lib/cap-stack.js";
 import { CONFIG } from "../lib/config.js";
 
 let template: Template;
+let bpaTemplate: Template;
+
+const synth = (context: Record<string, string> = {}) =>
+	Template.fromStack(
+		new CapStack(new cdk.App({ context }), "TestStack", {
+			env: { account: "123456789012", region: CONFIG.region },
+		}),
+	);
 
 beforeAll(() => {
-	const app = new cdk.App();
-	const stack = new CapStack(app, "TestStack", {
-		env: { account: "123456789012", region: CONFIG.region },
-	});
-	template = Template.fromStack(stack);
+	template = synth();
+	// deploy.sh passes this when the account has VPC Block Public Access on.
+	bpaTemplate = synth({ bpaExclusions: "true" });
 });
 
 describe("FrontDoor", () => {
@@ -26,6 +32,56 @@ describe("FrontDoor", () => {
 
 	it("建了 CloudFront VPC origin 而非公网 origin", () => {
 		template.resourceCountIs("AWS::CloudFront::VpcOrigin", 1);
+	});
+
+	it("默认不建 VPC BPA 排除(账号没开 BPA 时它没有作用，组织策略还可能禁止)", () => {
+		template.resourceCountIs("AWS::EC2::VPCBlockPublicAccessExclusion", 0);
+	});
+
+	it("VPC BPA 对 ALB 所在的每个子网做双向排除，且只排除这些子网", () => {
+		const [alb] = Object.values(
+			bpaTemplate.findResources("AWS::ElasticLoadBalancingV2::LoadBalancer"),
+		);
+		const albSubnets = alb?.Properties.Subnets as unknown[];
+		expect(albSubnets.length).toBeGreaterThanOrEqual(2);
+
+		const exclusions = Object.values(
+			bpaTemplate.findResources("AWS::EC2::VPCBlockPublicAccessExclusion"),
+		).map((exclusion) => exclusion.Properties);
+		expect(exclusions.map((p) => p.SubnetId)).toEqual(albSubnets);
+		for (const properties of exclusions) {
+			expect(properties.InternetGatewayExclusionMode).toBe(
+				"allow-bidirectional",
+			);
+			expect(properties.VpcId).toBeUndefined();
+		}
+	});
+
+	it("被排除的子网只经 NAT 出网，没有直达 IGW 的路由", () => {
+		const subnetIds = new Set(
+			Object.values(
+				bpaTemplate.findResources("AWS::EC2::VPCBlockPublicAccessExclusion"),
+			).map((exclusion) => JSON.stringify(exclusion.Properties.SubnetId)),
+		);
+		const associations = Object.values(
+			bpaTemplate.findResources("AWS::EC2::SubnetRouteTableAssociation"),
+		).filter((association) =>
+			subnetIds.has(JSON.stringify(association.Properties.SubnetId)),
+		);
+		expect(associations).toHaveLength(subnetIds.size);
+		const tables = new Set(
+			associations.map((a) => JSON.stringify(a.Properties.RouteTableId)),
+		);
+		const routes = Object.values(
+			bpaTemplate.findResources("AWS::EC2::Route"),
+		).filter((route) =>
+			tables.has(JSON.stringify(route.Properties.RouteTableId)),
+		);
+		expect(routes.length).toBeGreaterThan(0);
+		for (const route of routes) {
+			expect(route.Properties.GatewayId).toBeUndefined();
+			expect(route.Properties.NatGatewayId).toBeDefined();
+		}
 	});
 
 	it("CloudFront 强制 HTTPS 并允许所有方法（上传/表单需要 POST）", () => {

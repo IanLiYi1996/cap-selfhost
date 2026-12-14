@@ -7,6 +7,12 @@ import { Construct } from "constructs";
 
 export interface FrontDoorProps {
 	readonly vpc: ec2.Vpc;
+	/**
+	 * Exclude the load balancer's subnets from VPC Block Public Access. Only
+	 * for accounts that turn BPA on (deploy.sh checks): elsewhere the exclusion
+	 * does nothing, and an organization policy may forbid creating one.
+	 */
+	readonly bpaExclusions?: boolean;
 }
 
 export class FrontDoor extends Construct {
@@ -46,14 +52,38 @@ export class FrontDoor extends Construct {
 			);
 		}
 
+		const albSubnets: ec2.SubnetSelection = {
+			subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS,
+		};
 		this.alb = new elbv2.ApplicationLoadBalancer(this, "Alb", {
 			vpc: props.vpc,
 			internetFacing: false,
 			securityGroup: albSecurityGroup,
-			vpcSubnets: { subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS },
+			vpcSubnets: albSubnets,
 			// 与 packages/database/auth/auth-options.ts:20 的 maxDuration = 120
 			// 对齐，登录流程需要这么长
 			idleTimeout: cdk.Duration.seconds(120),
+		});
+
+		// VPC Block Public Access treats CloudFront VPC origin traffic as internet
+		// ingress and drops it once every subnet the origin sits in is blocked,
+		// so the whole site answers 5xx. Ingress-only mode honours only
+		// bidirectional exclusions. These subnets route to the internet through
+		// the NAT gateway only, so the exclusion opens no other inbound path.
+		const bpaSubnets = props.bpaExclusions
+			? props.vpc.selectSubnets(albSubnets).subnets
+			: [];
+		bpaSubnets.forEach((subnet, index) => {
+			new ec2.CfnVPCBlockPublicAccessExclusion(this, `BpaExclusion${index}`, {
+				subnetId: subnet.subnetId,
+				internetGatewayExclusionMode: "allow-bidirectional",
+				tags: [
+					{
+						key: "Purpose",
+						value: "CloudFront VPC origin for the Cap load balancer",
+					},
+				],
+			});
 		});
 
 		this.listener = this.alb.addListener("Http", {
