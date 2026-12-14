@@ -628,6 +628,13 @@ ECS 反复替换,症状是部署迟迟不 `COMPLETED`。
 
 因此同步上游后要先看新增的 `packages/database/migrations/*.sql` 是否有破坏性语句
 (`DROP`、`MODIFY COLUMN ... NOT NULL` 之类)。纯 `CREATE TABLE` 可以放心。
+
+**drizzle 只跑比"已执行的最新迁移"更新的迁移,按 `when` 时间戳,不按编号。** 我们自己加的迁移
+若时间戳晚于上游后来补进来的迁移,那些上游迁移会在已部署的实例上被**静默跳过**。2026-12 合并时就遇到过:
+fork 的 `0066_mcp_token_scopes`(11-30)让上游 `0066`、`0067`(11-21、11-24)在两个实例上被跳过。
+处理方式:fork 的迁移改号排到最后并**保留原时间戳**(已执行过的实例不会重跑),再加一个
+`CREATE TABLE IF NOT EXISTS` 的修复迁移(`0077_repair_meeting_tables`)。`__tests__/unit/migration-order.test.ts`
+会模拟这个规则检查。以后给 fork 加迁移前,先同步上游,尽量让 fork 的迁移排在上游之后。
 Aurora 保留 7 天备份,真出事可以按时间点恢复。
 
 ## 拆除

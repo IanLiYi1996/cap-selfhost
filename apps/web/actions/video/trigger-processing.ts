@@ -2,7 +2,7 @@
 
 import { getCurrentUser } from "@cap/database/auth/session";
 import type { Video } from "@cap/web-domain";
-import { startServerProcessing } from "@/lib/server-processing-upload";
+import { startServerProcessing } from "@/lib/server-processing-start";
 
 export async function triggerVideoProcessing(input: {
 	videoId: Video.VideoId;

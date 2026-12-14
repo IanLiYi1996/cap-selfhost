@@ -39,7 +39,7 @@ const LIBRARY_CARD = `{
 }`;
 
 const LIBRARY_PROTECTED_RESOURCE =
-	'{"resource":"https://cap.so/api/mcp","authorization_servers":["https://cap.so"],"scopes_supported":["caps:read"],"bearer_methods_supported":["header"]}';
+	'{"resource":"https://cap.so/api/mcp","authorization_servers":["https://cap.so"],"scopes_supported":["caps:read","caps:write"],"bearer_methods_supported":["header"]}';
 
 const headersOf = (response: Response) =>
 	Object.fromEntries(response.headers.entries());

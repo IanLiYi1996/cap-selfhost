@@ -39,6 +39,7 @@ vi.mock("@/app/(org)/dashboard/_components/AnimatedIcons", () => ({
 	CodeIcon: () => null,
 	CogIcon: () => null,
 	ImportIcon: () => null,
+	LayersIcon: () => null,
 	RecordIcon: () => null,
 }));
 vi.mock("@/app/(org)/dashboard/_components/Navbar/MemberAvatars", () => ({
