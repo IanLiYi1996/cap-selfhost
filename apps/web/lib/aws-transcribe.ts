@@ -7,6 +7,14 @@ import {
 	TranscribeClient,
 } from "@aws-sdk/client-transcribe";
 import { serverEnv } from "@cap/env";
+import {
+	planTranscribeChunks,
+	type SpeakerSample,
+	syncLanguageSettings,
+	syncVocabularySettings,
+	type TranscribeChunk,
+	transcribeSync,
+} from "@/lib/aws-transcribe-sync";
 import type { WhisperResult, WhisperWord } from "@/lib/whisper";
 
 /**
@@ -225,6 +233,17 @@ export async function runTranscribeJob(params: {
 	vocabularies?: Record<string, string>;
 	readOutput: () => Promise<string | null>;
 	maxWaitMs: number;
+	/** Without it only the batch API is used. */
+	sync?: {
+		durationSeconds: number;
+		/** S3 key of the audio for a chunk; chunks are only cut past an hour. */
+		chunkKey: (chunk: TranscribeChunk, index: number) => Promise<string>;
+		/** S3 key of speaker samples played back to back (see transcribeSync). */
+		samplesKey?: (samples: SpeakerSample[]) => Promise<string>;
+		writeOutput: (output: string) => Promise<void>;
+		/** Removes whatever chunkKey created. */
+		cleanup: () => Promise<void>;
+	};
 }): Promise<WhisperResult> {
 	// Both transcription paths (early-from-segments and post-mux) and step
 	// retries can reach this for one video, so the deterministic job name and
@@ -233,6 +252,49 @@ export async function runTranscribeJob(params: {
 	if (existing) return parseTranscribeResult(JSON.parse(existing));
 
 	const env = serverEnv();
+	const settings = transcribeLanguageSettings(
+		params.language,
+		env.TRANSCRIBE_LANGUAGE_OPTIONS,
+	);
+
+	const syncLanguage = syncLanguageSettings(settings);
+	if (params.sync && syncLanguage && env.TRANSCRIBE_SYNC !== "false") {
+		const { sync } = params;
+		try {
+			const chunks = planTranscribeChunks(sync.durationSeconds);
+			const started = Date.now();
+			const output = JSON.stringify(
+				await transcribeSync({
+					region: env.CAP_AWS_REGION,
+					bucket: params.bucket,
+					language: syncLanguage,
+					vocabularies: syncVocabularySettings(
+						syncLanguage,
+						params.vocabularies ?? {},
+					),
+					chunks,
+					chunkKey: (chunk, index) =>
+						chunks.length === 1
+							? Promise.resolve(params.inputKey)
+							: sync.chunkKey(chunk, index),
+					samplesKey: sync.samplesKey,
+				}),
+			);
+			console.log(
+				`[aws-transcribe] ${params.jobName} transcribed synchronously in ${chunks.length} chunk(s), ${Math.round((Date.now() - started) / 1000)}s`,
+			);
+			await sync.writeOutput(output);
+			return parseTranscribeResult(JSON.parse(output));
+		} catch (error) {
+			console.warn(
+				`[aws-transcribe] Synchronous transcription failed for ${params.jobName}; using a batch job`,
+				error,
+			);
+		} finally {
+			await sync.cleanup().catch(() => {});
+		}
+	}
+
 	const client = new TranscribeClient({ region: env.CAP_AWS_REGION });
 
 	let job = await getJob(client, params.jobName);
@@ -251,10 +313,6 @@ export async function runTranscribeJob(params: {
 	}
 
 	if (!job) {
-		const settings = transcribeLanguageSettings(
-			params.language,
-			env.TRANSCRIBE_LANGUAGE_OPTIONS,
-		);
 		const languageSettings =
 			"LanguageCode" in settings
 				? { LanguageCode: settings.LanguageCode as LanguageCode }

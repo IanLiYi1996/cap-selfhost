@@ -232,6 +232,137 @@ export async function extractAudioToBuffer(videoUrl: string): Promise<Buffer> {
 	});
 }
 
+// For an MP3 this process wrote itself. Reading local files sidesteps HTTPS
+// in the container's static FFmpeg, which fails to open S3 URLs there.
+const LOCAL_MP3_INPUT_ARGS = ["-protocol_whitelist", "file", "-f", "mp3"];
+
+/** A stretch of a local MP3, copied without re-encoding. */
+export async function cutMp3(
+	filePath: string,
+	startSeconds: number,
+	durationSeconds: number | null,
+): Promise<Buffer> {
+	const ffmpeg = getFfmpegPath();
+	const ffmpegArgs = [
+		...LOCAL_MP3_INPUT_ARGS,
+		"-ss",
+		String(startSeconds),
+		...(durationSeconds === null ? [] : ["-t", String(durationSeconds)]),
+		"-i",
+		filePath,
+		"-c",
+		"copy",
+		"-f",
+		"mp3",
+		"pipe:1",
+	];
+
+	return new Promise((resolve, reject) => {
+		const proc = spawn(/*turbopackIgnore: true*/ ffmpeg, ffmpegArgs, {
+			stdio: ["pipe", "pipe", "pipe"],
+			env: ffmpegChildEnv(),
+		});
+		const chunks: Buffer[] = [];
+		let stderr = "";
+		proc.stdout?.on("data", (chunk: Buffer) => chunks.push(chunk));
+		proc.stderr?.on("data", (data: Buffer) => {
+			stderr += data.toString();
+		});
+		proc.on("error", (err: Error) =>
+			reject(new Error(`Audio cut failed: ${err.message}`)),
+		);
+		proc.on("close", (code: number | null) => {
+			if (code === 0) resolve(Buffer.concat(chunks));
+			else reject(new Error(`Audio cut failed with code ${code}: ${stderr}`));
+		});
+	});
+}
+
+const SAMPLE_RATE = 16_000;
+
+function decodeMp3Pcm(
+	filePath: string,
+	startSeconds: number,
+	durationSeconds: number,
+): Promise<Buffer> {
+	const ffmpeg = getFfmpegPath();
+	const ffmpegArgs = [
+		...LOCAL_MP3_INPUT_ARGS,
+		"-ss",
+		String(startSeconds),
+		"-t",
+		String(durationSeconds),
+		"-i",
+		filePath,
+		"-ac",
+		"1",
+		"-ar",
+		String(SAMPLE_RATE),
+		"-f",
+		"s16le",
+		"pipe:1",
+	];
+	return new Promise((resolve, reject) => {
+		const proc = spawn(/*turbopackIgnore: true*/ ffmpeg, ffmpegArgs, {
+			stdio: ["ignore", "pipe", "pipe"],
+			env: ffmpegChildEnv(),
+		});
+		const chunks: Buffer[] = [];
+		let stderr = "";
+		proc.stdout?.on("data", (chunk: Buffer) => chunks.push(chunk));
+		proc.stderr?.on("data", (data: Buffer) => {
+			stderr = (stderr + data.toString()).slice(-2000);
+		});
+		proc.on("error", (err: Error) =>
+			reject(new Error(`Audio decode failed: ${err.message}`)),
+		);
+		proc.on("close", (code: number | null) => {
+			if (code === 0) resolve(Buffer.concat(chunks));
+			else
+				reject(new Error(`Audio decode failed with code ${code}: ${stderr}`));
+		});
+	});
+}
+
+/**
+ * Stretches of a local MP3 played back to back as one 16 kHz mono WAV, each
+ * padded to exactly its duration and followed by `gapSeconds` of silence.
+ */
+export async function mp3StretchesToWav(
+	filePath: string,
+	stretches: { startSeconds: number; durationSeconds: number }[],
+	gapSeconds: number,
+): Promise<Buffer> {
+	const bytesFor = (seconds: number) => Math.round(seconds * SAMPLE_RATE) * 2;
+	const parts: Buffer[] = [];
+	for (const stretch of stretches) {
+		const pcm = await decodeMp3Pcm(
+			filePath,
+			stretch.startSeconds,
+			stretch.durationSeconds,
+		);
+		const exact = Buffer.alloc(bytesFor(stretch.durationSeconds));
+		pcm.copy(exact, 0, 0, Math.min(pcm.length, exact.length));
+		parts.push(exact, Buffer.alloc(bytesFor(gapSeconds)));
+	}
+	const data = Buffer.concat(parts);
+	const header = Buffer.alloc(44);
+	header.write("RIFF", 0, "ascii");
+	header.writeUInt32LE(36 + data.length, 4);
+	header.write("WAVE", 8, "ascii");
+	header.write("fmt ", 12, "ascii");
+	header.writeUInt32LE(16, 16);
+	header.writeUInt16LE(1, 20);
+	header.writeUInt16LE(1, 22);
+	header.writeUInt32LE(SAMPLE_RATE, 24);
+	header.writeUInt32LE(SAMPLE_RATE * 2, 28);
+	header.writeUInt16LE(2, 32);
+	header.writeUInt16LE(16, 34);
+	header.write("data", 36, "ascii");
+	header.writeUInt32LE(data.length, 40);
+	return Buffer.concat([header, data]);
+}
+
 export async function convertWavToMp3(wavBuffer: Buffer): Promise<Buffer> {
 	const ffmpeg = getFfmpegPath();
 	const ffmpegArgs = [

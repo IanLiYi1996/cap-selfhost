@@ -681,6 +681,16 @@ fn restrict_parts(parts: &mut Vec<AudioPart>, subset: Option<&serde_json::Value>
     }
 }
 
+/// Only the files the user chose to keep with the note, never scratch audio.
+pub fn kept_audio_parts(library: &Library, meta: &DocMeta) -> Vec<AudioPart> {
+    library
+        .audio_dir(&meta.id)
+        .ok()
+        .and_then(|d| d.parent().map(Path::to_path_buf))
+        .map(|base| parts_under(meta, AUDIO_PARTS_KEY, &base))
+        .unwrap_or_default()
+}
+
 /// The kept files (relative to the note) and any scratch copy (relative to
 /// its scratch folder).
 pub fn audio_parts_with(library: &Library, meta: &DocMeta, scratch_root: &Path) -> Vec<AudioPart> {

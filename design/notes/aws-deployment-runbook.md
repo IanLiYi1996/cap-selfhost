@@ -239,6 +239,20 @@ mysql://capadmin:<urlencoded-password>@<aurora-endpoint>:3306/cap?ssl=Amazon%20R
 - **切回 Whisper**:去掉 `TRANSCRIPTION_BACKEND`(或设成 `whisper`)再 `cdk deploy`。Whisper 任务本身一直保留,
   画面时间线的抽关键帧(`TASK_MODE=keyframes`)也还靠它。
 - 用户自配 S3 桶的视频同 Whisper 一样不支持(输入输出都按本桶读写)。
+- **默认走同步 API `TranscribeAudio`**(`lib/aws-transcribe-sync.ts`),失败或语言不支持时回落到上面的批处理任务。
+  实测 30 分钟中文会议:同步 25 s / 批处理 187 s;15 个 2 分钟窗盲评同步赢 10、批处理赢 4,主要赢在中英混说
+  (mockup、finalized、Kevin)和业务词(预诊断、服务商);64 分钟会议同步 43 s。
+  - 单次最多 1 小时:超过的录音在 web 容器里用 ffmpeg 无损切成 ≤59 分钟、互相重叠 60 s 的块(临时文件
+    `transcribe-chunk-<purpose>-<n>.mp3`,转完删除),并发 3 个请求。拼接时在重叠段中点交接;说话人标签每块
+    独立,先按重叠段里"同时说话时间最长"配对;重叠段里没开口的人这样配不上(90 分钟会议实测 4 人被拆成 10 个),
+    所以再发一个"声纹桥"请求:每个说话人取最长的 2 段(≤12 s)拼成一条 WAV 再做一次分离,样本被标成同一个人、
+    且从没在同一块里同时出现过的,合并。同一会议合并后与批处理的 4 人一一对应,总耗时不变(57 s)。
+  - 结果仍按批处理的 JSON 格式写到同一个 `transcribe.<purpose>.v1.json`,复用 / 强制重转方式不变。
+  - 语言:同步 API 只支持 de/en/es/fr/it/ja/ko/pt/zh-CN/zh-HK/zh-TW(用 `en` 而不是 `en-US`);候选里有别的
+    语言就整条走批处理。词典直接按名字引用组织词典(内联 Phrases 每种语言最多 100 个,不用)。
+  - 连续的纯标点(块尾偶尔出现一串"，。，")只保留第一个。
+  - IAM:`transcribe:TranscribeAudio` 没有资源类型,`Resource: *`;读 S3 用任务角色自己的权限。
+  - 关掉:`TRANSCRIBE_SYNC=false`。
 
 ### 自定义词典(组织设置 → Transcription)
 
@@ -255,6 +269,26 @@ mysql://capadmin:<urlencoded-password>@<aurora-endpoint>:3306/cap?ssl=Amazon%20R
 - **实时字幕**:Transcribe Streaming 在识别出的语言没有对应词典时**整条流失败**,所以只有每种候选语言都有词典
   时才传 `VocabularyNames`(设置页会提示加一个英文词)。
 - IAM:`CreateVocabulary` 无资源类型,只能 `*`;Get / Update / Delete 收窄到 `vocabulary/cap-vocab-*`。
+
+### 听错词校对(转写后、总结前,`lib/transcript-word-fixes.ts`)
+
+思路取自 cicada(Apache-2.0)和 voice-gateway 的"听错的词"校对(没有照抄代码):转写稿按句编号、每 60 句一批
+交给 Claude Sonnet(`generation` 角色),带上组织词表,让它只报"读音相近被听成别的词 / 术语被拆成怪拼写",
+返回 `{line, from, to, confidence}`。**只有过了门槛的才改**,而且只改它所在的那一句:
+- 置信度 ≥ 0.6;中文:去掉共同前后缀后拼音相似度 ≥ 0.75(声母、韵母各半,n/ng 视同);
+  英文:置信度 ≥ 0.8 且整词编辑距离 ≤ 2;
+- 改成组织词表里的词时放宽:置信度 ≥ 0.8,整词拼音相似度 ≥ 0.5(工商师→工程师),或把中文识别出的
+  怪词换成词表里的英文(A级→Agent)。
+实测 90 分钟会议前 180 句:模型提了 23 条,门槛留下 7 条且都对(预诊段→预诊断、根引→根因、粒粒风行→雷厉风行…),
+拦下的多是改了意思的猜测(卧室→陌生)。每批约 5-9 s;失败时原样保留转写。只跑正式转写,编辑用的转写不跑。
+
+### 纠错规则(同一设置页 → Corrections)
+
+词典管"认不出来",纠错管"认成了别的字"(同音字:公单→工单)。一行一条 `错词 -> 正确词`,存在
+`system/transcribe-vocabulary/<orgId>/corrections.json`,最多 500 条。转写完成后在 `workflows/transcribe.ts`
+里对词序列做替换(`lib/transcript-corrections.ts`):可以跨词(识别器把"工单"切成"公"+"单"也能命中),
+合并后的词沿用第一个词的说话人、时间覆盖到最后一个词;英文按整词、不分大小写;同一位置最长的规则优先。
+Transcribe 和 Whisper 两条路径都生效,**只对新转写生效**;读不到规则时照常转写、不纠错。
   Transcribe 用任务角色自己的 S3 权限读词典文件。
 
 ## 视频问答(Ask 标签页)
@@ -325,6 +359,26 @@ Whisper 日志组里 `wrote N frames (K keyframes)`。
 - 问答历史按"视频 × 用户"存在 `<owner>/<video>/ask-history/<userId>.v1.json`,最多 60 条。
 - 排查日志:`[materials] <video>/<material>: rendered N of M pages`、`…: ready, N pages, K notes`;
   whisper 日志组里 `rendered N of M pages`。
+
+### 纯音频 Cap(导入页的音频文件、桌面端会议录音)
+
+- 音频(mp3/m4a/aac/wav/ogg/opus/flac)按普通上传走,原始文件存成 `raw-upload.<扩展名>`。处理工作流第一步
+  `wrapAudioOnlyUpload` **只看扩展名**(视频上传不读任何字节,上游有"视频字节不经 web"的测试),在 web 容器里
+  用 ffmpeg 把音频放到 640×360、1 fps 的黑画面上转成 `raw-upload.mp4`(AAC 64k 单声道,33 分钟约 27 s),
+  更新 `video_uploads.rawFileKey`,然后照常走 media-server、转写、总结、知识库;原音频在处理完成后删除。
+- 导入页(Dashboard → Import → File)直接接受音频;默认一个文件,**同时选两个音频**(如会议笔记的
+  `you.ogg` + `others.ogg`)会从各自开头对齐混成一条:第二个存成 `raw-upload-second.<扩展名>`,键记在
+  `videos.metadata.audioMixKey`,处理时 ffmpeg `amix`(按较长的那条结束)。
+- 桌面端会议:`POST /api/desktop/meetings/upload {format, title?, durationSecs?}` 返回 `{videoId, rawFileKey,
+  bucketId, upload: {url, headers}, shareUrl}`;桌面端 PUT 文件后调 `POST /api/desktop/meetings/upload/complete
+  {videoId, rawFileKey, bucketId}`。只支持 PUT 型上传目标(本桶 S3),Google Drive 存储返回 501。
+- 桌面端(`apps/desktop-gpui/src/meetings/library_upload.rs`):会议录完、drain 结束后,把**保留的**音频
+  (Keep audio 开着时的 `you*.ogg` / `others*.ogg`,不碰 scratch)按各段的时间偏移混成一条 16 kHz 单声道
+  Ogg/Opus(1 小时约 11 MB),调上面两个接口上传;成功后在笔记元数据 `meeting.extra.capUpload` 记
+  `{videoId, shareUrl, audioMs}`,同一条笔记只有音频变长(续录)才再传一次。没登录、服务器没有这个接口
+  (官方 cap.so)或套餐不允许时安静跳过。修复(repair)和空会议不上传。
+  **这个改动要在 Mac 上自己编译**:这台 Linux 机器缺 ffmpeg/ALSA/Wayland 等开发库,`gpui` 又 patch 到本地的
+  `../zed-cap`,只做过 rustfmt 语法检查。
 
 ## 会议知识库(Dashboard → Knowledge)
 
@@ -404,22 +458,28 @@ Studio 模式和上传的视频没有实时字幕,只有录完后的批量转写
 
 ## MCP:让用户自己的 agent 上传、下载和查询
 
-`https://<实例>/api/mcp`(Streamable HTTP,OAuth 2.1 + 动态注册,上游自带的只读 MCP 扩展而来)。
-接入:`claude mcp add --transport http cap https://<实例>/api/mcp`,首次调用时浏览器里登录 Cap
-(接了公司 IdP 的实例走那个 IdP)并点 Authorize。代码:`apps/web/lib/mcp-server.ts`(工具注册)、`lib/mcp-files.ts`
-(上传下载、资料、知识库)、`lib/mcp-data.ts`(列表、转写)、`lib/mcp-auth.ts`(OAuth)。
+`https://<实例>/api/mcp`(Streamable HTTP,OAuth 2.1 + 动态注册)。接入:
+`claude mcp add --transport http cap https://<实例>/api/mcp`,首次调用时浏览器里登录 Cap(接了公司 IdP 的实例走那个 IdP)
+并在授权页勾选要给的权限。
 
-- **权限**:`caps:read`(读)和 `caps:write`(上传)。令牌的 scope 记在 `mcp_oauth_tokens.scope`
-  (迁移 `0066`),旧令牌为 NULL,按只读处理;只读令牌根本看不到写工具。授权页按 scope 显示不同说明。
-- **读工具**:`caps_list`、`caps_get`(含上传阶段和处理进度)、`caps_context`、`caps_transcript`(全文分页)、
-  `caps_download`(MP4 和 VTT 的一小时下载链接)、`caps_materials`、`caps_material_text`、`knowledge_search`。
-  录像类工具只限本人拥有的;资料和知识库按分享页的可见规则,和网页一致。
-- **写工具**:`caps_upload_start` → agent 用返回的 curl 把文件 PUT 到预签名 URL → `caps_upload_complete`
-  触发服务端处理(转码、转写、总结),和网页"上传"同一条路(`lib/server-processing-upload.ts`)。
-  资料同理:`caps_material_upload_start` 给一个暂存区的 PUT URL,`..._complete` 读出来走网页同样的
-  `uploadMaterial`,再删暂存文件。字节从不经过 MCP 请求本身。
-- 网页的权限判断原本只认浏览器 cookie;`loadViewableVideo` / `loadMaterialsAccess` / `searchKnowledge`
-  现在可以传入 `viewer`(MCP 已认证的用户)。
+**2026-12 起用上游的 MCP。** 上游 12-17 自己做了按 scope 授权的 MCP(15 种权限、约 50 个工具:读写录像、
+转写、评论、上传、文件夹、空间、组织成员等,见 `apps/web/lib/mcp-tools.ts`、`mcp-scopes.ts`),覆盖了我们
+原来的大部分工具,所以 fork 只在上面加上游没有的:
+
+- `apps/web/lib/mcp-fork-tools.ts`(按上游的工具定义写),数据在 `lib/mcp-files.ts`:
+  - `caps:read`:`caps_download`(MP4、VTT 的一小时下载链接)、`caps_materials`、`caps_material_text`、
+    `knowledge_search`(跨会议知识库)。资料和知识库按分享页的可见规则,和网页一致。
+  - `caps:upload`:`caps_material_upload_start` / `_complete`(暂存区 PUT URL → 读出来走网页同样的
+    `uploadMaterial`),和上游的写工具一样要 `confirmed: true`。
+- `lib/mcp-server.ts` 只改一行(把 `forkMcpTools` 并进注册循环);`regular-mcp-unchanged.test.ts` 算哈希时
+  去掉 fork 的工具,所以仍然校验上游工具没变。
+- `app/api/mcp/route.ts` 的 421 检查改成认 `X-Forwarded-Host`(CloudFront 函数转发的真实地址),上游原样会在
+  CloudFront 后面全部 421。同步上游时这一处要保留。
+- **语义注意**:上游的 `caps:write` 是"编辑录像和转写",上传是 `caps:upload`。fork 以前用 `caps:write` 表示上传。
+- **迁移**:上游 `0076_mcp_oauth_scope` 在 fork 里改成先查 `information_schema`:没有 `scope` 列(新安装)就照上游
+  ADD;有 fork 旧的 `varchar(64)` 列就把值重置为 `caps:read` 再 MODIFY 成上游定义(旧的 `caps:write` 在上游
+  意思变了,不能原样留着)。旧令牌因此回到只读,要重新授权。fork 自己的 `0076_mcp_token_scopes` 已删除。
+  已用 MySQL 8.0 实测过新安装、旧 fork 实例、重复执行三种情况。
 
 ## 媒体服务器规格
 
@@ -443,7 +503,7 @@ origin(内部 ALB)所在的子网全部被挡时,CloudFront 丢弃请求,整站 
 `infra-aws/lib/frontdoor.ts` 给 ALB 所在的每个子网建一个双向排除(`allow-bidirectional`,ingress-only
 模式只认这种),排除随栈创建和删除。**只在账号开了 BPA 时才建**:`deploy.sh` 每次部署都读
 `describe-vpc-block-public-access-options`,模式不是 `off` 才传 `-c bpaExclusions=true`(直接用 `cdk deploy`
-要自己加)。没开 BPA 的账号不建,因为排除在那里不起作用,而组织的声明式策略可能禁止创建排除、让整个栈部署失败。这些是私有子网,只经 NAT 出网,没有 IGW 路由和公网 IP,排除不会多出别的入站路径;
+要自己加)。负载均衡的子网若**已经被栈外的排除覆盖**(账号管理员或安全自动化手工建的),`deploy.sh` 不再重复建(同一子网建第二个排除会让部署失败),只提示;栈自己已经建过的排除则始终保留开关,否则 CloudFormation 会删掉它们、整站断开。没开 BPA 的账号不建,因为排除在那里不起作用,而组织的声明式策略可能禁止创建排除、让整个栈部署失败。这些是私有子网,只经 NAT 出网,没有 IGW 路由和公网 IP,排除不会多出别的入站路径;
 ALB 安全组仍然只放行 CloudFront 的 service SG。注意这两个子网里也有 ECS 任务和 Aurora;更窄的做法是给 ALB
 单独建子网只排除那两个,但要把 ALB 和 VPC origin 的 ENI 迁过去,未验证过不会断流,暂不做。
 **`block-bidirectional` 模式还会挡住 NAT 网关出公网**(ECS 访问 Bedrock、Transcribe 等都走 NAT),排除 ALB 的

@@ -1,8 +1,8 @@
 {
-	"id": "28fa755d-356d-4864-a00b-b4f54a57aee4",
-	"prevId": "c72a10d1-0041-4e31-822e-bcba00acdd4c",
 	"version": "5",
 	"dialect": "mysql",
+	"id": "28fa755d-356d-4864-a00b-b4f54a57aee4",
+	"prevId": "c14dc35f-3ad6-464d-8d8b-596d7eca5841",
 	"tables": {
 		"accounts": {
 			"name": "accounts",
@@ -105,8 +105,8 @@
 					"primaryKey": false,
 					"notNull": true,
 					"autoincrement": false,
-					"default": "(now())",
-					"onUpdate": true
+					"onUpdate": true,
+					"default": "(now())"
 				},
 				"tempColumn": {
 					"name": "tempColumn",
@@ -329,8 +329,8 @@
 					"primaryKey": false,
 					"notNull": true,
 					"autoincrement": false,
-					"default": "(now())",
-					"onUpdate": true
+					"onUpdate": true,
+					"default": "(now())"
 				}
 			},
 			"indexes": {
@@ -556,8 +556,8 @@
 					"primaryKey": false,
 					"notNull": true,
 					"autoincrement": false,
-					"default": "(now())",
-					"onUpdate": true
+					"onUpdate": true,
+					"default": "(now())"
 				},
 				"completedAt": {
 					"name": "completedAt",
@@ -848,8 +848,8 @@
 					"primaryKey": false,
 					"notNull": true,
 					"autoincrement": false,
-					"default": "(now())",
-					"onUpdate": true
+					"onUpdate": true,
+					"default": "(now())"
 				},
 				"parentCommentId": {
 					"name": "parentCommentId",
@@ -1015,15 +1015,15 @@
 				"developer_api_keys_appId_developer_apps_id_fk": {
 					"name": "developer_api_keys_appId_developer_apps_id_fk",
 					"tableFrom": "developer_api_keys",
+					"tableTo": "developer_apps",
 					"columnsFrom": [
 						"appId"
 					],
-					"tableTo": "developer_apps",
 					"columnsTo": [
 						"id"
 					],
-					"onUpdate": "no action",
-					"onDelete": "no action"
+					"onDelete": "no action",
+					"onUpdate": "no action"
 				}
 			},
 			"compositePrimaryKeys": {
@@ -1075,15 +1075,15 @@
 				"developer_app_domains_appId_developer_apps_id_fk": {
 					"name": "developer_app_domains_appId_developer_apps_id_fk",
 					"tableFrom": "developer_app_domains",
+					"tableTo": "developer_apps",
 					"columnsFrom": [
 						"appId"
 					],
-					"tableTo": "developer_apps",
 					"columnsTo": [
 						"id"
 					],
-					"onUpdate": "no action",
-					"onDelete": "no action"
+					"onDelete": "no action",
+					"onUpdate": "no action"
 				}
 			},
 			"compositePrimaryKeys": {
@@ -1164,8 +1164,8 @@
 					"primaryKey": false,
 					"notNull": true,
 					"autoincrement": false,
-					"default": "(now())",
-					"onUpdate": true
+					"onUpdate": true,
+					"default": "(now())"
 				}
 			},
 			"indexes": {
@@ -1274,8 +1274,8 @@
 					"primaryKey": false,
 					"notNull": true,
 					"autoincrement": false,
-					"default": "(now())",
-					"onUpdate": true
+					"onUpdate": true,
+					"default": "(now())"
 				}
 			},
 			"indexes": {
@@ -1305,15 +1305,15 @@
 				"developer_credit_accounts_appId_developer_apps_id_fk": {
 					"name": "developer_credit_accounts_appId_developer_apps_id_fk",
 					"tableFrom": "developer_credit_accounts",
+					"tableTo": "developer_apps",
 					"columnsFrom": [
 						"appId"
 					],
-					"tableTo": "developer_apps",
 					"columnsTo": [
 						"id"
 					],
-					"onUpdate": "no action",
-					"onDelete": "no action"
+					"onDelete": "no action",
+					"onUpdate": "no action"
 				}
 			},
 			"compositePrimaryKeys": {
@@ -1435,15 +1435,15 @@
 				"dev_credit_txn_account_fk": {
 					"name": "dev_credit_txn_account_fk",
 					"tableFrom": "developer_credit_transactions",
+					"tableTo": "developer_credit_accounts",
 					"columnsFrom": [
 						"accountId"
 					],
-					"tableTo": "developer_credit_accounts",
 					"columnsTo": [
 						"id"
 					],
-					"onUpdate": "no action",
-					"onDelete": "no action"
+					"onDelete": "no action",
+					"onUpdate": "no action"
 				}
 			},
 			"compositePrimaryKeys": {
@@ -1526,15 +1526,15 @@
 				"developer_daily_storage_snapshots_appId_developer_apps_id_fk": {
 					"name": "developer_daily_storage_snapshots_appId_developer_apps_id_fk",
 					"tableFrom": "developer_daily_storage_snapshots",
+					"tableTo": "developer_apps",
 					"columnsFrom": [
 						"appId"
 					],
-					"tableTo": "developer_apps",
 					"columnsTo": [
 						"id"
 					],
-					"onUpdate": "no action",
-					"onDelete": "no action"
+					"onDelete": "no action",
+					"onUpdate": "no action"
 				}
 			},
 			"compositePrimaryKeys": {
@@ -1648,15 +1648,15 @@
 				"developer_delivery_daily_appId_developer_apps_id_fk": {
 					"name": "developer_delivery_daily_appId_developer_apps_id_fk",
 					"tableFrom": "developer_delivery_daily",
+					"tableTo": "developer_apps",
 					"columnsFrom": [
 						"appId"
 					],
-					"tableTo": "developer_apps",
 					"columnsTo": [
 						"id"
 					],
-					"onUpdate": "no action",
-					"onDelete": "no action"
+					"onDelete": "no action",
+					"onUpdate": "no action"
 				}
 			},
 			"compositePrimaryKeys": {
@@ -1949,8 +1949,8 @@
 					"primaryKey": false,
 					"notNull": true,
 					"autoincrement": false,
-					"default": "(now())",
-					"onUpdate": true
+					"onUpdate": true,
+					"default": "(now())"
 				}
 			},
 			"indexes": {
@@ -2027,15 +2027,15 @@
 				"developer_transcripts_appId_developer_apps_id_fk": {
 					"name": "developer_transcripts_appId_developer_apps_id_fk",
 					"tableFrom": "developer_transcripts",
+					"tableTo": "developer_apps",
 					"columnsFrom": [
 						"appId"
 					],
-					"tableTo": "developer_apps",
 					"columnsTo": [
 						"id"
 					],
-					"onUpdate": "no action",
-					"onDelete": "no action"
+					"onDelete": "no action",
+					"onUpdate": "no action"
 				}
 			},
 			"compositePrimaryKeys": {
@@ -2148,15 +2148,15 @@
 				"developer_video_imports_appId_developer_apps_id_fk": {
 					"name": "developer_video_imports_appId_developer_apps_id_fk",
 					"tableFrom": "developer_video_imports",
+					"tableTo": "developer_apps",
 					"columnsFrom": [
 						"appId"
 					],
-					"tableTo": "developer_apps",
 					"columnsTo": [
 						"id"
 					],
-					"onUpdate": "no action",
-					"onDelete": "no action"
+					"onDelete": "no action",
+					"onUpdate": "no action"
 				}
 			},
 			"compositePrimaryKeys": {
@@ -2345,8 +2345,8 @@
 					"primaryKey": false,
 					"notNull": true,
 					"autoincrement": false,
-					"default": "(now())",
-					"onUpdate": true
+					"onUpdate": true,
+					"default": "(now())"
 				}
 			},
 			"indexes": {
@@ -2426,15 +2426,15 @@
 				"developer_videos_appId_developer_apps_id_fk": {
 					"name": "developer_videos_appId_developer_apps_id_fk",
 					"tableFrom": "developer_videos",
+					"tableTo": "developer_apps",
 					"columnsFrom": [
 						"appId"
 					],
-					"tableTo": "developer_apps",
 					"columnsTo": [
 						"id"
 					],
-					"onUpdate": "no action",
-					"onDelete": "no action"
+					"onDelete": "no action",
+					"onUpdate": "no action"
 				}
 			},
 			"compositePrimaryKeys": {
@@ -2572,8 +2572,8 @@
 					"primaryKey": false,
 					"notNull": true,
 					"autoincrement": false,
-					"default": "(now())",
-					"onUpdate": true
+					"onUpdate": true,
+					"default": "(now())"
 				}
 			},
 			"indexes": {
@@ -2592,15 +2592,15 @@
 				"developer_webhook_endpoints_appId_developer_apps_id_fk": {
 					"name": "developer_webhook_endpoints_appId_developer_apps_id_fk",
 					"tableFrom": "developer_webhook_endpoints",
+					"tableTo": "developer_apps",
 					"columnsFrom": [
 						"appId"
 					],
-					"tableTo": "developer_apps",
 					"columnsTo": [
 						"id"
 					],
-					"onUpdate": "no action",
-					"onDelete": "no action"
+					"onDelete": "no action",
+					"onUpdate": "no action"
 				}
 			},
 			"compositePrimaryKeys": {
@@ -2674,8 +2674,8 @@
 					"primaryKey": false,
 					"notNull": true,
 					"autoincrement": false,
-					"default": "(now())",
-					"onUpdate": true
+					"onUpdate": true,
+					"default": "(now())"
 				}
 			},
 			"indexes": {
@@ -2872,8 +2872,8 @@
 					"primaryKey": false,
 					"notNull": true,
 					"autoincrement": false,
-					"default": "(now())",
-					"onUpdate": true
+					"onUpdate": true,
+					"default": "(now())"
 				}
 			},
 			"indexes": {
@@ -3063,8 +3063,8 @@
 					"primaryKey": false,
 					"notNull": true,
 					"autoincrement": false,
-					"default": "(now())",
-					"onUpdate": true
+					"onUpdate": true,
+					"default": "(now())"
 				}
 			},
 			"indexes": {
@@ -3598,10 +3598,11 @@
 				},
 				"scope": {
 					"name": "scope",
-					"type": "varchar(64)",
+					"type": "varchar(255)",
 					"primaryKey": false,
-					"notNull": false,
-					"autoincrement": false
+					"notNull": true,
+					"autoincrement": false,
+					"default": "'caps:read'"
 				},
 				"expiresAt": {
 					"name": "expiresAt",
@@ -3749,10 +3750,11 @@
 				},
 				"scope": {
 					"name": "scope",
-					"type": "varchar(64)",
+					"type": "varchar(255)",
 					"primaryKey": false,
-					"notNull": false,
-					"autoincrement": false
+					"notNull": true,
+					"autoincrement": false,
+					"default": "'caps:read'"
 				},
 				"accessHash": {
 					"name": "accessHash",
@@ -4103,8 +4105,8 @@
 					"primaryKey": false,
 					"notNull": true,
 					"autoincrement": false,
-					"default": "(now())",
-					"onUpdate": true
+					"onUpdate": true,
+					"default": "(now())"
 				},
 				"lastMessageAt": {
 					"name": "lastMessageAt",
@@ -4236,15 +4238,15 @@
 				"messenger_messages_conversationId_messenger_conversations_id_fk": {
 					"name": "messenger_messages_conversationId_messenger_conversations_id_fk",
 					"tableFrom": "messenger_messages",
+					"tableTo": "messenger_conversations",
 					"columnsFrom": [
 						"conversationId"
 					],
-					"tableTo": "messenger_conversations",
 					"columnsTo": [
 						"id"
 					],
-					"onUpdate": "no action",
-					"onDelete": "cascade"
+					"onDelete": "cascade",
+					"onUpdate": "no action"
 				}
 			},
 			"compositePrimaryKeys": {
@@ -4334,15 +4336,15 @@
 				"support_email_conversation_fk": {
 					"name": "support_email_conversation_fk",
 					"tableFrom": "messenger_support_emails",
+					"tableTo": "messenger_conversations",
 					"columnsFrom": [
 						"conversationId"
 					],
-					"tableTo": "messenger_conversations",
 					"columnsTo": [
 						"id"
 					],
-					"onUpdate": "no action",
-					"onDelete": "cascade"
+					"onDelete": "cascade",
+					"onUpdate": "no action"
 				}
 			},
 			"compositePrimaryKeys": {
@@ -4448,8 +4450,8 @@
 					"primaryKey": false,
 					"notNull": true,
 					"autoincrement": false,
-					"default": "(now())",
-					"onUpdate": true
+					"onUpdate": true,
+					"default": "(now())"
 				}
 			},
 			"indexes": {
@@ -4713,8 +4715,8 @@
 					"primaryKey": false,
 					"notNull": true,
 					"autoincrement": false,
-					"default": "(now())",
-					"onUpdate": true
+					"onUpdate": true,
+					"default": "(now())"
 				}
 			},
 			"indexes": {},
@@ -4790,8 +4792,8 @@
 					"primaryKey": false,
 					"notNull": true,
 					"autoincrement": false,
-					"default": "(now())",
-					"onUpdate": true
+					"onUpdate": true,
+					"default": "(now())"
 				},
 				"expiresAt": {
 					"name": "expiresAt",
@@ -4903,8 +4905,8 @@
 					"primaryKey": false,
 					"notNull": true,
 					"autoincrement": false,
-					"default": "(now())",
-					"onUpdate": true
+					"onUpdate": true,
+					"default": "(now())"
 				}
 			},
 			"indexes": {
@@ -4990,8 +4992,8 @@
 					"primaryKey": false,
 					"notNull": true,
 					"autoincrement": false,
-					"default": "(now())",
-					"onUpdate": true
+					"onUpdate": true,
+					"default": "(now())"
 				}
 			},
 			"indexes": {
@@ -5106,8 +5108,8 @@
 					"primaryKey": false,
 					"notNull": true,
 					"autoincrement": false,
-					"default": "(now())",
-					"onUpdate": true
+					"onUpdate": true,
+					"default": "(now())"
 				}
 			},
 			"indexes": {
@@ -5258,8 +5260,8 @@
 					"primaryKey": false,
 					"notNull": true,
 					"autoincrement": false,
-					"default": "(now())",
-					"onUpdate": true
+					"onUpdate": true,
+					"default": "(now())"
 				}
 			},
 			"indexes": {
@@ -5384,8 +5386,8 @@
 					"primaryKey": false,
 					"notNull": true,
 					"autoincrement": false,
-					"default": "(now())",
-					"onUpdate": true
+					"onUpdate": true,
+					"default": "(now())"
 				},
 				"workosOrganizationId": {
 					"name": "workosOrganizationId",
@@ -5709,8 +5711,8 @@
 					"primaryKey": false,
 					"notNull": true,
 					"autoincrement": false,
-					"default": "(now())",
-					"onUpdate": true
+					"onUpdate": true,
+					"default": "(now())"
 				}
 			},
 			"indexes": {
@@ -5796,8 +5798,8 @@
 					"primaryKey": false,
 					"notNull": true,
 					"autoincrement": false,
-					"default": "(now())",
-					"onUpdate": true
+					"onUpdate": true,
+					"default": "(now())"
 				}
 			},
 			"indexes": {
@@ -6042,8 +6044,8 @@
 					"primaryKey": false,
 					"notNull": true,
 					"autoincrement": false,
-					"default": "(now())",
-					"onUpdate": true
+					"onUpdate": true,
+					"default": "(now())"
 				}
 			},
 			"indexes": {
@@ -6120,8 +6122,8 @@
 					"primaryKey": false,
 					"notNull": true,
 					"autoincrement": false,
-					"default": "(now())",
-					"onUpdate": true
+					"onUpdate": true,
+					"default": "(now())"
 				}
 			},
 			"indexes": {
@@ -6339,8 +6341,8 @@
 					"primaryKey": false,
 					"notNull": true,
 					"autoincrement": false,
-					"default": "(now())",
-					"onUpdate": true
+					"onUpdate": true,
+					"default": "(now())"
 				},
 				"privacy": {
 					"name": "privacy",
@@ -6505,8 +6507,8 @@
 					"primaryKey": false,
 					"notNull": true,
 					"autoincrement": false,
-					"default": "(now())",
-					"onUpdate": true
+					"onUpdate": true,
+					"default": "(now())"
 				}
 			},
 			"indexes": {
@@ -6658,8 +6660,8 @@
 					"primaryKey": false,
 					"notNull": true,
 					"autoincrement": false,
-					"default": "(now())",
-					"onUpdate": true
+					"onUpdate": true,
+					"default": "(now())"
 				}
 			},
 			"indexes": {
@@ -6706,15 +6708,15 @@
 				"storage_objects_integrationId_storage_integrations_id_fk": {
 					"name": "storage_objects_integrationId_storage_integrations_id_fk",
 					"tableFrom": "storage_objects",
+					"tableTo": "storage_integrations",
 					"columnsFrom": [
 						"integrationId"
 					],
-					"tableTo": "storage_integrations",
 					"columnsTo": [
 						"id"
 					],
-					"onUpdate": "no action",
-					"onDelete": "restrict"
+					"onDelete": "restrict",
+					"onUpdate": "no action"
 				}
 			},
 			"compositePrimaryKeys": {
@@ -6808,8 +6810,8 @@
 					"primaryKey": false,
 					"notNull": true,
 					"autoincrement": false,
-					"default": "(now())",
-					"onUpdate": true
+					"onUpdate": true,
+					"default": "(now())"
 				}
 			},
 			"indexes": {
@@ -7077,8 +7079,8 @@
 					"primaryKey": false,
 					"notNull": true,
 					"autoincrement": false,
-					"default": "(now())",
-					"onUpdate": true
+					"onUpdate": true,
+					"default": "(now())"
 				},
 				"onboardingSteps": {
 					"name": "onboardingSteps",
@@ -7139,8 +7141,8 @@
 					"notNull": false,
 					"autoincrement": false,
 					"generated": {
-						"type": "stored",
-						"as": "LOWER(TRIM(SUBSTRING_INDEX(`email`, '@', -1)))"
+						"as": "LOWER(TRIM(SUBSTRING_INDEX(`email`, '@', -1)))",
+						"type": "stored"
 					}
 				}
 			},
@@ -7211,8 +7213,8 @@
 					"primaryKey": false,
 					"notNull": true,
 					"autoincrement": false,
-					"default": "(now())",
-					"onUpdate": true
+					"onUpdate": true,
+					"default": "(now())"
 				}
 			},
 			"indexes": {},
@@ -7273,8 +7275,8 @@
 					"primaryKey": false,
 					"notNull": true,
 					"autoincrement": false,
-					"default": "(now())",
-					"onUpdate": true
+					"onUpdate": true,
+					"default": "(now())"
 				}
 			},
 			"indexes": {},
@@ -7282,15 +7284,15 @@
 				"video_edits_videoId_videos_id_fk": {
 					"name": "video_edits_videoId_videos_id_fk",
 					"tableFrom": "video_edits",
+					"tableTo": "videos",
 					"columnsFrom": [
 						"videoId"
 					],
-					"tableTo": "videos",
 					"columnsTo": [
 						"id"
 					],
-					"onUpdate": "no action",
-					"onDelete": "cascade"
+					"onDelete": "cascade",
+					"onUpdate": "no action"
 				}
 			},
 			"compositePrimaryKeys": {
@@ -7644,15 +7646,15 @@
 				"video_viewer_grants_videoId_videos_id_fk": {
 					"name": "video_viewer_grants_videoId_videos_id_fk",
 					"tableFrom": "video_viewer_grants",
+					"tableTo": "videos",
 					"columnsFrom": [
 						"videoId"
 					],
-					"tableTo": "videos",
 					"columnsTo": [
 						"id"
 					],
-					"onUpdate": "no action",
-					"onDelete": "cascade"
+					"onDelete": "cascade",
+					"onUpdate": "no action"
 				}
 			},
 			"compositePrimaryKeys": {
@@ -7799,8 +7801,8 @@
 					"notNull": false,
 					"autoincrement": false,
 					"generated": {
-						"type": "stored",
-						"as": "COALESCE(\n          STR_TO_DATE(JSON_UNQUOTE(JSON_EXTRACT(`metadata`, '$.customCreatedAt')), '%Y-%m-%dT%H:%i:%s.%fZ'),\n          STR_TO_DATE(JSON_UNQUOTE(JSON_EXTRACT(`metadata`, '$.customCreatedAt')), '%Y-%m-%dT%H:%i:%sZ'),\n          `createdAt`\n        )"
+						"as": "COALESCE(\n          STR_TO_DATE(JSON_UNQUOTE(JSON_EXTRACT(`metadata`, '$.customCreatedAt')), '%Y-%m-%dT%H:%i:%s.%fZ'),\n          STR_TO_DATE(JSON_UNQUOTE(JSON_EXTRACT(`metadata`, '$.customCreatedAt')), '%Y-%m-%dT%H:%i:%sZ'),\n          `createdAt`\n        )",
+						"type": "stored"
 					}
 				},
 				"updatedAt": {
@@ -7809,8 +7811,8 @@
 					"primaryKey": false,
 					"notNull": true,
 					"autoincrement": false,
-					"default": "(now())",
-					"onUpdate": true
+					"onUpdate": true,
+					"default": "(now())"
 				},
 				"password": {
 					"name": "password",
@@ -7989,15 +7991,15 @@
 				"videos_storageIntegrationId_storage_integrations_id_fk": {
 					"name": "videos_storageIntegrationId_storage_integrations_id_fk",
 					"tableFrom": "videos",
+					"tableTo": "storage_integrations",
 					"columnsFrom": [
 						"storageIntegrationId"
 					],
-					"tableTo": "storage_integrations",
 					"columnsTo": [
 						"id"
 					],
-					"onUpdate": "no action",
-					"onDelete": "restrict"
+					"onDelete": "restrict",
+					"onUpdate": "no action"
 				}
 			},
 			"compositePrimaryKeys": {
@@ -8014,9 +8016,9 @@
 	},
 	"views": {},
 	"_meta": {
-		"columns": {},
 		"schemas": {},
-		"tables": {}
+		"tables": {},
+		"columns": {}
 	},
 	"internal": {
 		"tables": {},

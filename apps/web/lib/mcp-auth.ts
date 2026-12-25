@@ -19,6 +19,16 @@ import {
 	isAgentCodeVerifier,
 	verifyAgentCodeChallenge,
 } from "./agent-auth";
+import {
+	getMcpClientMetadata,
+	isMcpClientMetadataUrl,
+} from "./mcp-client-metadata";
+import {
+	formatMcpScopes,
+	type McpScope,
+	requestedMcpScopes,
+	storedMcpScopes,
+} from "./mcp-scopes";
 
 export const mcpIssuer = () => new URL(serverEnv().WEB_URL).origin;
 export const mcpResource = () => `${mcpIssuer()}/api/mcp`;
@@ -31,23 +41,51 @@ const dailyRegistrationLimit = 5_000;
 const token = (prefix: string) =>
 	`${prefix}${randomBytes(32).toString("base64url")}`;
 
+const nativeAppRedirectUris = new Set([
+	"claude://claude.ai/mcp-auth-callback/sdk",
+	"cursor://anysphere.cursor-mcp/oauth/callback",
+	"grokbot://mcp/oauth/callback",
+]);
+
+const isLoopback = (url: URL) =>
+	url.protocol === "http:" &&
+	(url.hostname === "localhost" ||
+		url.hostname === "127.0.0.1" ||
+		url.hostname === "[::1]");
+
 export const isMcpRedirectUri = (value: string) => {
 	if (value.length > 512) return false;
+	if (nativeAppRedirectUris.has(value)) return true;
 	try {
 		const url = new URL(value);
-		const loopback =
-			url.protocol === "http:" &&
-			(url.hostname === "localhost" ||
-				url.hostname === "127.0.0.1" ||
-				url.hostname === "[::1]") &&
-			url.port.length > 0;
+		const canonical = url.toString();
 		return (
-			(url.protocol === "https:" || loopback) &&
+			(url.protocol === "https:" || isLoopback(url)) &&
 			url.username === "" &&
 			url.password === "" &&
 			url.hash === "" &&
-			url.toString() === value
+			(canonical === value ||
+				(url.pathname === "/" &&
+					url.search === "" &&
+					canonical === `${value}/`))
 		);
+	} catch {
+		return false;
+	}
+};
+
+export const mcpRedirectUriMatches = (
+	registered: string,
+	requested: string,
+) => {
+	if (registered === requested) return true;
+	try {
+		const a = new URL(registered);
+		const b = new URL(requested);
+		if (!isLoopback(a) || !isLoopback(b)) return false;
+		a.port = "";
+		b.port = "";
+		return a.toString() === b.toString();
 	} catch {
 		return false;
 	}
@@ -63,28 +101,6 @@ export const MCP_AUTHORIZATION_PARAMS = [
 	"scope",
 	"resource",
 ] as const;
-
-export type McpScope = "caps:read" | "caps:write";
-export const MCP_SCOPES: readonly McpScope[] = ["caps:read", "caps:write"];
-
-/**
- * The scopes a client asks for: caps:read always, caps:write (uploads) on
- * top. Unknown or missing scopes are refused rather than dropped.
- */
-export const parseMcpScope = (value: string | null): McpScope[] | null => {
-	if (!value) return null;
-	const requested = [...new Set(value.split(" ").filter(Boolean))];
-	if (
-		!requested.includes("caps:read") ||
-		requested.some((scope) => !MCP_SCOPES.includes(scope as McpScope))
-	)
-		return null;
-	return MCP_SCOPES.filter((scope) => requested.includes(scope));
-};
-
-/** Tokens and codes from before scopes were stored were read-only. */
-export const storedMcpScopes = (value: string | null): McpScope[] =>
-	parseMcpScope(value) ?? ["caps:read"];
 
 export type McpAuthorizationRequest = {
 	clientId: string;
@@ -103,7 +119,6 @@ export const parseMcpAuthorizationRequest = (
 	const redirectUri = params.get("redirect_uri");
 	const codeChallenge = params.get("code_challenge");
 	const state = params.get("state");
-	const scopes = parseMcpScope(params.get("scope"));
 	if (
 		!clientId ||
 		clientId.length > 128 ||
@@ -113,13 +128,20 @@ export const parseMcpAuthorizationRequest = (
 		!codeChallenge ||
 		!isAgentCodeChallenge(codeChallenge) ||
 		params.get("code_challenge_method") !== "S256" ||
-		!scopes ||
+		(params.get("scope")?.length ?? 0) > 1_024 ||
 		params.get("resource") !== resource ||
 		(state !== null && state.length > 512)
 	) {
 		return null;
 	}
-	return { clientId, redirectUri, codeChallenge, state, resource, scopes };
+	return {
+		clientId,
+		redirectUri,
+		codeChallenge,
+		state,
+		resource,
+		scopes: requestedMcpScopes(params.get("scope")),
+	};
 };
 
 export const registerMcpClient = async (input: {
@@ -180,9 +202,22 @@ export const validateMcpAuthorizationRequest = async (
 ) => {
 	const parsed = parseMcpAuthorizationRequest(params, mcpResource());
 	if (!parsed) return null;
-	const client = await getMcpClient(parsed.clientId);
-	if (!client || !client.redirectUris.includes(parsed.redirectUri)) return null;
-	return { ...parsed, clientName: client.clientName };
+	const metadataClient = isMcpClientMetadataUrl(parsed.clientId);
+	const client = metadataClient
+		? await getMcpClientMetadata(parsed.clientId, isMcpRedirectUri)
+		: await getMcpClient(parsed.clientId);
+	if (
+		!client ||
+		!client.redirectUris.some((uri) =>
+			mcpRedirectUriMatches(uri, parsed.redirectUri),
+		)
+	)
+		return null;
+	return {
+		...parsed,
+		clientName: client.clientName,
+		clientHost: metadataClient ? new URL(parsed.clientId).hostname : null,
+	};
 };
 
 type Transaction = Parameters<
@@ -211,18 +246,21 @@ const lockAccount = async (
 export const createMcpAuthorizationCode = async (
 	user: Pick<typeof users.$inferSelect, "id" | "authSessionVersion">,
 	request: McpAuthorizationRequest,
+	scopes: readonly McpScope[] = ["caps:read"],
 ) => {
 	const code = token("cap_mcp_code_");
 	await db().transaction(async (tx) => {
 		const account = await lockAccount(tx, user.id);
 		if (account?.authSessionVersion !== user.authSessionVersion)
 			throw new Error("Session expired");
-		const activated = await tx
-			.update(mcpOAuthClients)
-			.set({ activatedAt: new Date() })
-			.where(eq(mcpOAuthClients.clientId, request.clientId));
-		if (affectedRows(activated) !== 1)
-			throw new Error("Client registration expired");
+		if (!isMcpClientMetadataUrl(request.clientId)) {
+			const activated = await tx
+				.update(mcpOAuthClients)
+				.set({ activatedAt: new Date() })
+				.where(eq(mcpOAuthClients.clientId, request.clientId));
+			if (affectedRows(activated) !== 1)
+				throw new Error("Client registration expired");
+		}
 		await tx.insert(mcpOAuthCodes).values({
 			id: nanoId(),
 			userId: user.id,
@@ -231,7 +269,7 @@ export const createMcpAuthorizationCode = async (
 			codeChallenge: request.codeChallenge,
 			redirectUri: request.redirectUri,
 			resource: request.resource,
-			scope: request.scopes.join(" "),
+			scope: formatMcpScopes(scopes),
 			expiresAt: new Date(Date.now() + 5 * 60_000),
 		});
 	});
@@ -250,9 +288,10 @@ const mintMcpTokens = async (
 		clientId: string;
 		resource: string;
 		familyId: string;
-		scopes: McpScope[];
+		scope: string;
 	},
 ) => {
+	const scope = formatMcpScopes(storedMcpScopes(input.scope));
 	const accessToken = token("cap_mcp_");
 	const refreshToken = token("cap_mcp_refresh_");
 	const now = Date.now();
@@ -262,7 +301,7 @@ const mintMcpTokens = async (
 		clientId: input.clientId,
 		familyId: input.familyId,
 		resource: input.resource,
-		scope: input.scopes.join(" "),
+		scope,
 		accessHash: hashAgentSecret(accessToken),
 		refreshHash: hashAgentSecret(refreshToken),
 		accessExpiresAt: new Date(now + accessLifetimeSeconds * 1_000),
@@ -273,7 +312,7 @@ const mintMcpTokens = async (
 		refresh_token: refreshToken,
 		token_type: "Bearer" as const,
 		expires_in: accessLifetimeSeconds,
-		scope: input.scopes.join(" "),
+		scope,
 	};
 };
 
@@ -327,7 +366,7 @@ export const exchangeMcpCode = async (params: URLSearchParams) => {
 			clientId,
 			resource,
 			familyId: nanoId(),
-			scopes: storedMcpScopes(grant.scope),
+			scope: grant.scope,
 		});
 	});
 };
@@ -377,7 +416,7 @@ export const refreshMcpTokens = async (params: URLSearchParams) => {
 			clientId,
 			resource,
 			familyId: row.familyId,
-			scopes: storedMcpScopes(row.scope),
+			scope: row.scope,
 		});
 	});
 };
@@ -387,13 +426,15 @@ export const authenticateMcpBearer = async (authorization: string | null) => {
 	if (!match?.[1]) return null;
 	const [row] = await db()
 		.select({
+			tokenId: mcpOAuthTokens.id,
 			userId: mcpOAuthTokens.userId,
 			clientId: mcpOAuthTokens.clientId,
+			scope: mcpOAuthTokens.scope,
+			activeOrganizationId: users.activeOrganizationId,
 			email: users.email,
 			accessExpiresAt: mcpOAuthTokens.accessExpiresAt,
 			revokedAt: mcpOAuthTokens.revokedAt,
 			resource: mcpOAuthTokens.resource,
-			scope: mcpOAuthTokens.scope,
 		})
 		.from(mcpOAuthTokens)
 		.innerJoin(users, eq(mcpOAuthTokens.userId, users.id))
@@ -408,11 +449,19 @@ export const authenticateMcpBearer = async (authorization: string | null) => {
 	)
 		return null;
 	return {
+		tokenId: row.tokenId,
 		userId: row.userId,
 		clientId: row.clientId,
+		email: row.email,
+		activeOrganizationId: row.activeOrganizationId,
 		scopes: storedMcpScopes(row.scope),
+		expiresAt: row.accessExpiresAt,
 	};
 };
+
+export type McpPrincipal = NonNullable<
+	Awaited<ReturnType<typeof authenticateMcpBearer>>
+>;
 
 export const revokeMcpToken = async (tokenValue: string, clientId: string) => {
 	const hash = hashAgentSecret(tokenValue);

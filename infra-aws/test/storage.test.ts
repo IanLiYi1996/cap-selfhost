@@ -26,6 +26,23 @@ describe("Storage", () => {
 		});
 	});
 
+	it("只让临时的系统前缀过期，录像本身不动", () => {
+		template.hasResourceProperties("AWS::S3::Bucket", {
+			LifecycleConfiguration: {
+				Rules: [
+					Match.objectLike({
+						Prefix: "system/meeting-speakers/",
+						ExpirationInDays: 7,
+					}),
+					Match.objectLike({
+						Prefix: "system/meeting-debug/",
+						ExpirationInDays: 3,
+					}),
+				],
+			},
+		});
+	});
+
 	it("桶策略只授权 CloudFront service principal，并带 SourceArn 条件", () => {
 		const policies = Object.values(
 			template.findResources("AWS::S3::BucketPolicy"),

@@ -18,12 +18,15 @@ import { AiUnavailableError, runWithAiProviders } from "@/lib/ai/run";
 import { setGeneratedAiContent } from "@/lib/ai-content-metadata";
 import { queueKnowledgeIndex } from "@/lib/knowledge/queue";
 import { enqueueVideoStorageNameSync } from "@/lib/sync-video-storage-names";
+import { organizationGlossary } from "@/lib/transcribe-vocabulary-store";
 import { decodeStorageVideo } from "@/lib/video-storage";
 import { runWorkflowPromise } from "@/lib/workflow-runtime";
 
 interface GenerateAiWorkflowPayload {
 	videoId: string;
 	userId: string;
+	/** Replace a summary that already exists (the owner asked for a new one). */
+	regenerate?: boolean;
 }
 
 interface VideoData {
@@ -97,7 +100,10 @@ export async function generateAiWorkflow(payload: GenerateAiWorkflowPayload) {
 
 	let videoData: VideoData;
 	try {
-		videoData = await validateAndSetProcessing(videoId);
+		videoData = await validateAndSetProcessing(
+			videoId,
+			payload.regenerate === true,
+		);
 	} catch (error) {
 		await markError(videoId);
 		throw error;
@@ -118,6 +124,7 @@ export async function generateAiWorkflow(payload: GenerateAiWorkflowPayload) {
 			transcript,
 			videoData.aiGenerationLanguage,
 			videoData.video.duration,
+			videoData.video.orgId,
 		);
 
 		await saveResults(videoId, videoData, result);
@@ -130,7 +137,10 @@ export async function generateAiWorkflow(payload: GenerateAiWorkflowPayload) {
 	return { success: true, message: "AI generation completed successfully" };
 }
 
-async function validateAndSetProcessing(videoId: string): Promise<VideoData> {
+async function validateAndSetProcessing(
+	videoId: string,
+	regenerate = false,
+): Promise<VideoData> {
 	"use step";
 
 	if (!isAiConfigured()) {
@@ -155,6 +165,7 @@ async function validateAndSetProcessing(videoId: string): Promise<VideoData> {
 	}
 
 	if (
+		!regenerate &&
 		metadata.summary &&
 		metadata.summary !== LEGACY_AI_SUMMARY_FALLBACK &&
 		metadata.chapters
@@ -252,6 +263,7 @@ async function generateWithAi(
 	transcript: TranscriptData,
 	language: AiGenerationLanguage,
 	duration: number | null,
+	orgId: string | null,
 ): Promise<AiResult> {
 	"use step";
 
@@ -261,7 +273,10 @@ async function generateWithAi(
 		duration !== null && duration > 0
 			? duration
 			: getVideoDuration(transcript.segments);
-	const languageInstruction = getAiLanguageInstruction(language);
+	const meeting = countTranscriptSpeakers(transcript.segments) >= 2;
+	const languageInstruction = `${getAiLanguageInstruction(language)}${transcriptCaveat(
+		await organizationGlossary(orgId),
+	)}`;
 
 	let result: AiResult;
 	if (chunks.length === 1) {
@@ -269,12 +284,14 @@ async function generateWithAi(
 			transcript.segments,
 			videoDuration,
 			languageInstruction,
+			meeting,
 		);
 	} else {
 		result = await generateMultipleChunks(
 			chunks,
 			videoDuration,
 			languageInstruction,
+			meeting,
 		);
 	}
 
@@ -283,6 +300,34 @@ async function generateWithAi(
 	}
 
 	return result;
+}
+
+const SPEAKER_PREFIX = /^Speaker ([A-Z][A-Za-z0-9]*):/;
+
+/** Distinct "Speaker X:" voices the captions name. */
+export function countTranscriptSpeakers(segments: VttSegment[]): number {
+	return new Set(
+		segments.flatMap((segment) => {
+			const match = segment.text.match(SPEAKER_PREFIX);
+			return match?.[1] ? [match[1]] : [];
+		}),
+	).size;
+}
+
+/**
+ * Recognition mishears names and terms; the organization's glossary says how
+ * they are written. Appended to the language instruction so every prompt,
+ * section and final, carries it.
+ */
+export function transcriptCaveat(glossary: string[]): string {
+	const terms = glossary.slice(0, 200);
+	return `
+- The transcript comes from speech recognition and can contain misheard words, especially names, product names and English terms in Chinese speech. Infer the intended word from context${
+		terms.length > 0
+			? ", and when a word sounds like one of these, write it exactly this way:\n" +
+				terms.map((term) => `  - ${term.replace(/\s+/g, " ")}`).join("\n")
+			: "."
+	}`;
 }
 
 export function getAiLanguageInstruction(
@@ -295,10 +340,14 @@ export function getAiLanguageInstruction(
 	return `Write the title, summary, chapter titles, section summaries, and key points in ${getAiGenerationLanguageName(language)}.`;
 }
 
-export function getAiContentGuidelines(videoDuration: number): {
+export function getAiContentGuidelines(
+	videoDuration: number,
+	meeting = false,
+): {
 	summary: string;
 	chapters: string;
 } {
+	if (meeting) return meetingContentGuidelines(videoDuration);
 	let lengthInstruction: string;
 	if (videoDuration < 60) {
 		lengthInstruction = "Use no more than 35 words and one or two sentences.";
@@ -332,6 +381,32 @@ export function getAiContentGuidelines(videoDuration: number): {
 			videoDuration < 120
 				? 'Return an empty "chapters" array because videos shorter than two minutes do not need chapters.'
 				: "Create the fewest chapters needed to identify meaningful topic or phase changes. Do not create chapters for filler, minor UI actions, or every transcript segment.",
+	};
+}
+
+/**
+ * Several voices make it a meeting: minutes, not a first-person account of
+ * one presenter (the default guidance writes "I review the proposal").
+ */
+function meetingContentGuidelines(videoDuration: number) {
+	const length =
+		videoDuration < 600
+			? "Aim for 100-200 words."
+			: videoDuration < 1800
+				? "Aim for 200-400 words."
+				: "Aim for 350-700 words; longer meetings may need the upper end to keep every decision and action item.";
+	return {
+		summary: `- This is a recorded meeting or conversation between several people. Write meeting minutes in Markdown, not a narration.
+- Start with one or two sentences on what the meeting was about and why it was held.
+- Then use these sections as Markdown headings, written in the summary's language (for a Chinese summary: 要点, 决定, 待办, 待定问题), leaving out any with nothing to say: key points (grouped by topic, the substance of what was discussed, including different positions when people disagreed), decisions, action items (one bullet each as "owner: task (deadline)", with owner and deadline only when they were stated), open questions.
+- Refer to people by name only when the transcript names them unambiguously; otherwise use the transcript's speaker labels such as "Speaker A". Never write in the first person.
+- Keep specific facts that matter: numbers, dates, names, systems, requirements, risks.
+- Omit greetings, filler, repetition and small talk. Do not retell the meeting chronologically.
+- ${length}`,
+		chapters:
+			videoDuration < 120
+				? 'Return an empty "chapters" array because recordings shorter than two minutes do not need chapters.'
+				: "Create one chapter per topic the meeting moved to, titled by the topic. Do not create chapters for small talk or every exchange.",
 	};
 }
 
@@ -597,6 +672,7 @@ async function generateSingleChunk(
 	segments: VttSegment[],
 	videoDuration: number,
 	languageInstruction: string,
+	meeting = false,
 ): Promise<AiResult> {
 	const transcriptWithTimestamps = segments
 		.map(
@@ -604,7 +680,7 @@ async function generateSingleChunk(
 				`[${Math.floor(s.start / 60)}:${String(s.start % 60).padStart(2, "0")}] ${s.text}`,
 		)
 		.join("\n");
-	const contentGuidelines = getAiContentGuidelines(videoDuration);
+	const contentGuidelines = getAiContentGuidelines(videoDuration, meeting);
 
 	const prompt = `You are Cap AI, an expert at turning video transcripts into useful, concise summaries.
 
@@ -638,6 +714,7 @@ async function generateMultipleChunks(
 	chunks: { text: string; startTime: number; endTime: number }[],
 	videoDuration: number,
 	languageInstruction: string,
+	meeting = false,
 ): Promise<AiResult> {
 	const chunkSummaries: {
 		summary: string;
@@ -646,7 +723,7 @@ async function generateMultipleChunks(
 		startTime: number;
 		endTime: number;
 	}[] = [];
-	const contentGuidelines = getAiContentGuidelines(videoDuration);
+	const contentGuidelines = getAiContentGuidelines(videoDuration, meeting);
 
 	for (let i = 0; i < chunks.length; i++) {
 		const chunk = chunks[i];
@@ -661,7 +738,11 @@ Extract only the information needed to understand this section's contribution to
   "chapters": [{"title": "string (descriptive title for this topic/section)", "start": number (seconds from video start)}]
 }
 
-- Preserve specific names, numbers, decisions, responsibilities, and conclusions that matter to the final summary.
+- Preserve specific names, numbers, decisions, responsibilities, and conclusions that matter to the final summary.${
+			meeting
+				? "\n- This is part of a meeting: keep who holds which position, every decision, and every action item with its owner and deadline, using the transcript's speaker labels when no name is given."
+				: ""
+		}
 - Omit filler, greetings, reactions, apologies, repetition, incidental conversation, and minor UI actions.
 - Do not narrate the transcript chronologically or pad the section analysis.
 - ${contentGuidelines.chapters}

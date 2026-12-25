@@ -6,6 +6,7 @@ import { useStore } from "@tanstack/react-store";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useRef, useState } from "react";
+import { toast } from "sonner";
 import { useDashboardContext } from "@/app/(org)/dashboard/Contexts";
 import { useUploadingContext } from "@/app/(org)/dashboard/caps/UploadingContext";
 import { FontAwesomeIcon } from "@/components/FontAwesomeIcon";
@@ -21,17 +22,26 @@ export const ImportFilePage = () => {
 	const [upgradeModalOpen, setUpgradeModalOpen] = useState(!user?.isPro);
 	const [isDragOver, setIsDragOver] = useState(false);
 
-	const processFile = useCallback(
-		async (file: File) => {
+	// One file is the usual case; two audio files (both sides of a meeting)
+	// are mixed into one Cap.
+	const processFiles = useCallback(
+		async (files: File[]) => {
 			if (!user || !activeOrganization) return;
+			const [file, secondFile, ...rest] = files;
+			if (!file) return;
 
 			if (!user.isPro) {
 				setUpgradeModalOpen(true);
 				return;
 			}
+			if (rest.length > 0) {
+				toast.error("Choose one file, or two audio files to combine.");
+				return;
+			}
 
 			const ok = await importMediaFile({
 				file,
+				secondFile,
 				orgId: activeOrganization.organization.id,
 				setUploadStatus,
 			});
@@ -42,21 +52,18 @@ export const ImportFilePage = () => {
 	);
 
 	const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-		const file = e.target.files?.[0];
-		if (!file) return;
-		await processFile(file);
+		const files = Array.from(e.target.files ?? []);
 		if (inputRef.current) inputRef.current.value = "";
+		await processFiles(files);
 	};
 
 	const handleDrop = useCallback(
 		async (e: React.DragEvent) => {
 			e.preventDefault();
 			setIsDragOver(false);
-			const file = e.dataTransfer.files[0];
-			if (!file) return;
-			await processFile(file);
+			await processFiles(Array.from(e.dataTransfer.files));
 		},
-		[processFile],
+		[processFiles],
 	);
 
 	const handleBrowseClick = () => {
@@ -98,7 +105,7 @@ export const ImportFilePage = () => {
 					Back to Import
 				</Link>
 				<p className="text-sm text-gray-10">
-					Upload a video or image file from your device.
+					Upload a video, audio or image file from your device.
 				</p>
 			</div>
 
@@ -146,10 +153,14 @@ export const ImportFilePage = () => {
 						</span>
 						<span className="flex flex-col items-center gap-1">
 							<span className="text-sm font-medium text-gray-12">
-								Drag and drop your video or image here
+								Drag and drop your video, audio or image here
 							</span>
 							<span className="text-xs text-gray-10">
-								MP4, MOV, AVI, MKV, WebM, JPG, or PNG
+								MP4, MOV, AVI, MKV, WebM, MP3, M4A, WAV, JPG, or PNG
+							</span>
+							<span className="text-xs text-gray-10">
+								Choose two audio files (such as a meeting's you.ogg and
+								others.ogg) to combine them into one Cap.
 							</span>
 						</span>
 						<span className="inline-flex items-center justify-center mt-2 h-8 px-3 rounded-full bg-gray-12 text-sm font-medium text-gray-1">
@@ -162,7 +173,8 @@ export const ImportFilePage = () => {
 			<input
 				ref={inputRef}
 				type="file"
-				accept="video/*,image/jpeg,image/png,.mov,.MOV,.mp4,.MP4,.avi,.AVI,.mkv,.MKV,.webm,.WEBM,.m4v,.M4V,.jpg,.JPG,.jpeg,.JPEG,.png,.PNG"
+				accept="video/*,audio/*,image/jpeg,image/png,.mp3,.m4a,.wav,.ogg,.opus,.flac,.aac,.mov,.MOV,.mp4,.MP4,.avi,.AVI,.mkv,.MKV,.webm,.WEBM,.m4v,.M4V,.jpg,.JPG,.jpeg,.JPEG,.png,.PNG"
+				multiple
 				onChange={handleFileChange}
 				className="hidden"
 			/>

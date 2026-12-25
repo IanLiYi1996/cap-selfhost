@@ -15,6 +15,7 @@ import {
 	SettingsSection,
 	StatusChip,
 } from "../_components/settings-ui";
+import { TranscriptionCorrections } from "./TranscriptionCorrections";
 
 type LanguageState = {
 	language: string;
@@ -30,6 +31,7 @@ type Loaded =
 			canEdit: boolean;
 			text: string;
 			updatedAt: string | null;
+			corrections: string;
 			languages: LanguageState[];
 	  };
 
@@ -256,6 +258,10 @@ export function TranscriptionVocabulary() {
 					</div>
 				)}
 			</SettingsSection>
+			<TranscriptionCorrections
+				initial={loaded.corrections}
+				canEdit={loaded.canEdit}
+			/>
 		</div>
 	);
 }

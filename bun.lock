@@ -21,7 +21,7 @@
     },
     "apps/chrome-extension": {
       "name": "@cap/chrome-extension",
-      "version": "1.0.5",
+      "version": "1.0.6",
       "dependencies": {
         "@cap/recorder-core": "workspace:*",
         "@cap/web-domain": "workspace:*",
@@ -225,6 +225,7 @@
         "next-auth": "^4.24.15",
         "next-mdx-remote": "^6.0.0",
         "pdf-lib": "^1.17.1",
+        "pinyin-pro": "^3",
         "pptxgenjs": "^4.0.1",
         "prettier": "^3.7.4",
         "react": "19.2.4",
@@ -3550,6 +3551,8 @@
     "picomatch": ["picomatch@4.0.4", "", {}, "sha512-QP88BAKvMam/3NxH6vj2o21R6MjxZUAd6nlwAS/pnGvN9IVLocLHxGYIzFhg6fUQ+5th6P4dv4eW9jX3DSIj7A=="],
 
     "pify": ["pify@2.3.0", "", {}, "sha512-udgsAY+fTnvv7kI7aaxbqwWNb0AHiB0qBO89PZKPkoTmGOgdbrHDKD+0B2X4uTfJ/FT1R09r9gTsjUjNJotuog=="],
+
+    "pinyin-pro": ["pinyin-pro@3.29.5", "", {}, "sha512-Fk5YoRmtdHqJWqAuzYVG/NzvzeCbaG+ZEwbY6Nbps3QAIrvQQEtcm49frcyCM8i2b5najnzPDtYqrHRYTTiuwQ=="],
 
     "pirates": ["pirates@4.0.7", "", {}, "sha512-TfySrs/5nm8fQJDcBDuUng3VOUKsd7S+zqvbOTiGXHfxX4wK31ard+hoNuvkicM/2YFzlpDgABOevKSsB4G/FA=="],
 

@@ -2,17 +2,15 @@ import "server-only";
 
 import { randomUUID } from "node:crypto";
 import { db } from "@cap/database";
-import { users, videos, videoUploads } from "@cap/database/schema";
+import { users, videos } from "@cap/database/schema";
 import { Storage } from "@cap/web-backend";
-import { type Organisation, Video } from "@cap/web-domain";
+import { Video } from "@cap/web-domain";
 import { and, eq } from "drizzle-orm";
 import { Effect } from "effect";
 import { start } from "workflow/api";
 import { queueKnowledgeIndex } from "@/lib/knowledge/queue";
 import { searchKnowledge } from "@/lib/knowledge/search";
 import { isKnowledgeEnabled } from "@/lib/knowledge/store";
-import { startServerProcessing } from "@/lib/server-processing-start";
-import { createServerProcessingUpload } from "@/lib/server-processing-upload";
 import { materialKind } from "@/lib/video-materials/extract";
 import {
 	MAX_MATERIAL_BYTES,
@@ -29,18 +27,22 @@ import { readText } from "@/lib/video-materials/storage";
 import type { Viewer } from "@/lib/video-qa/access";
 import { decodeStorageVideo } from "@/lib/video-storage";
 import { materialProcessingWorkflow } from "@/workflows/material-processing";
+import { McpAgentApiError } from "./mcp-agent-api";
 import { mcpIssuer } from "./mcp-auth";
 import { runPromise } from "./server";
 
 /**
- * Files for agents over MCP. Uploads and downloads never pass through the MCP
- * request: tools hand out presigned URLs, the agent moves the bytes with an
- * HTTP client (curl), and a second tool call finishes the upload.
+ * This fork's MCP data beyond upstream's tools (see mcp-fork-tools.ts):
+ * downloads, meeting materials and knowledge search. Bytes never pass through
+ * the MCP request: tools hand out presigned URLs, the agent moves them with an
+ * HTTP client (curl), and a second call finishes a material upload.
  */
 
 /** A message the agent should see as is. */
-export class McpToolError extends Error {
-	override name = "McpToolError";
+export class McpToolError extends McpAgentApiError {
+	constructor(message: string) {
+		super(400, "INVALID_REQUEST", message);
+	}
 }
 
 const URL_LIFETIME_SECONDS = 60 * 60;
@@ -132,74 +134,6 @@ export async function getMcpDownloads(viewer: Viewer, id: string) {
 		note: files.some((file) => file.kind === "video")
 			? "Download with an HTTP client, e.g. curl -L -o <file> <url>. Links expire after an hour."
 			: "The video file is not ready yet (still uploading or processing). Try again later.",
-	};
-}
-
-export async function createMcpUpload(
-	viewer: Viewer,
-	input: { title?: string },
-) {
-	const orgId =
-		viewer.activeOrganizationId as Organisation.OrganisationId | null;
-	if (!orgId) {
-		throw new McpToolError(
-			"Choose an organization in Cap first: open Cap in a browser and pick one.",
-		);
-	}
-	const created = await createServerProcessingUpload(viewer, {
-		orgId,
-		title: input.title,
-	});
-	const target = created.uploadTarget;
-	if (target.type !== "put") {
-		throw new McpToolError(
-			"This Cap's storage only takes uploads from the browser.",
-		);
-	}
-	const headers = target.headers ?? {};
-	const headerFlags = Object.entries(headers)
-		.map(([name, value]) => `-H "${name}: ${value}"`)
-		.join(" ");
-	return {
-		id: created.id,
-		upload: { method: "PUT", url: target.url, headers },
-		expiresInSeconds: URL_LIFETIME_SECONDS,
-		next: `Upload the file, then call caps_upload_complete with id ${created.id}.`,
-		curl: `curl --fail -X PUT ${headerFlags} --upload-file <path-to-video> "${target.url}"`,
-	};
-}
-
-export async function completeMcpUpload(viewer: Viewer, id: string) {
-	if (!validId(id)) return null;
-	const [row] = await db()
-		.select({ video: videos, upload: videoUploads })
-		.from(videos)
-		.innerJoin(videoUploads, eq(videoUploads.videoId, videos.id))
-		.where(
-			and(eq(videos.id, Video.VideoId.make(id)), eq(videos.ownerId, viewer.id)),
-		)
-		.limit(1);
-	if (!row?.upload.rawFileKey) return null;
-	if (row.upload.phase !== "uploading") {
-		return { id, status: row.upload.phase, url: capUrl(id) };
-	}
-	try {
-		await startServerProcessing(viewer, {
-			videoId: row.video.id,
-			rawFileKey: row.upload.rawFileKey,
-			bucketId: row.video.bucket ?? null,
-		});
-	} catch (error) {
-		console.error(`[mcp] ${id}: could not start processing`, error);
-		throw new McpToolError(
-			"The file is not there yet or is empty. Upload it to the URL from caps_upload_start first.",
-		);
-	}
-	return {
-		id,
-		status: "processing",
-		url: capUrl(id),
-		note: "Cap is processing the recording, then transcribes and summarizes it. Check progress with caps_get.",
 	};
 }
 

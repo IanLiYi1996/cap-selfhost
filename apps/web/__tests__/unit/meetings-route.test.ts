@@ -30,6 +30,11 @@ const mocks = vi.hoisted(() => ({
 		{ completed: boolean; runs: number; asks: number }
 	>(),
 	daily: vi.fn(),
+	awsClip: vi.fn(),
+}));
+
+vi.mock("@/lib/meetings/aws-clip", () => ({
+	transcribeMeetingClip: mocks.awsClip,
 }));
 
 vi.mock("@/lib/meetings/audio-usage", () => ({
@@ -393,6 +398,28 @@ describe("cloud transcription only through Cap's speech service", () => {
 	it("is on when ASSEMBLY_BASE_URL is Cap's own service", async () => {
 		signIn();
 		expect((await capabilities()).transcription).toBe(true);
+	});
+
+	it("uses Amazon Transcribe when it is the transcription backend", async () => {
+		signIn();
+		mocks.env.ASSEMBLY_BASE_URL = undefined;
+		mocks.env.TRANSCRIPTION_BACKEND = "transcribe";
+		mocks.awsClip.mockResolvedValue({
+			text: "工单好了",
+			language: "zh",
+			words: [{ text: "工单好了", startMs: 0, endMs: 900, confidence: 1 }],
+		});
+		expect((await capabilities()).transcription).toBe(true);
+		const response = await transcribe(wav(16_000));
+		expect(response.status).toBe(200);
+		expect(await response.json()).toMatchObject({
+			text: "工单好了",
+			durationMs: 1000,
+		});
+		expect(mocks.awsClip).toHaveBeenCalledWith(
+			expect.objectContaining({ language: "auto", keywords: [] }),
+		);
+		expect(mocks.upload).not.toHaveBeenCalled();
 	});
 
 	it("queues meeting clips as ordinary audio, never as live captions", async () => {

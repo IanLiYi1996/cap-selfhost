@@ -8,10 +8,12 @@ import { triggerVideoProcessing } from "@/actions/video/trigger-processing";
 import { createVideoAndGetUploadUrl } from "@/actions/video/upload";
 import { sendProgressUpdate } from "@/app/(org)/dashboard/caps/components/sendProgressUpdate";
 import type { UploadStatus } from "@/app/(org)/dashboard/caps/UploadingContext";
+import type { AudioUploadExtension } from "@/lib/audio-upload-types";
 import { EffectRuntime } from "@/lib/EffectRuntime";
 import { withRpc } from "@/lib/Rpcs";
 import { UploadRejectedError, uploadWithTarget } from "@/utils/upload-target";
 import {
+	getSupportedAudioExtension,
 	getSupportedImageContentType,
 	isSupportedVideoFile,
 } from "./media-file-types";
@@ -20,15 +22,36 @@ export { isSupportedMediaFile } from "./media-file-types";
 
 export async function importMediaFile({
 	file,
+	secondFile,
 	folderId,
 	orgId,
 	setUploadStatus,
 }: {
 	file: File;
+	/** A second audio file, mixed with `file` into one Cap (both sides of a
+	 * meeting recorded as separate tracks). */
+	secondFile?: File;
 	folderId?: Folder.FolderId;
 	orgId: Organisation.OrganisationId;
 	setUploadStatus: (state: UploadStatus | undefined) => void;
 }) {
+	if (secondFile) {
+		const first = getSupportedAudioExtension(file);
+		const second = getSupportedAudioExtension(secondFile);
+		if (!first || !second) {
+			toast.error("Two files can only be combined when both are audio.");
+			return false;
+		}
+		return await uploadVideoForServerProcessing(
+			file,
+			folderId,
+			orgId,
+			setUploadStatus,
+			first,
+			{ file: secondFile, audio: second },
+		);
+	}
+
 	const imageContentType = getSupportedImageContentType(file);
 
 	if (imageContentType) {
@@ -41,16 +64,18 @@ export async function importMediaFile({
 		);
 	}
 
-	if (isSupportedVideoFile(file)) {
+	const audio = getSupportedAudioExtension(file);
+	if (isSupportedVideoFile(file) || audio) {
 		return await uploadVideoForServerProcessing(
 			file,
 			folderId,
 			orgId,
 			setUploadStatus,
+			audio ?? undefined,
 		);
 	}
 
-	toast.error("Please choose a video or image file.");
+	toast.error("Please choose a video, audio or image file.");
 	return false;
 }
 
@@ -158,6 +183,8 @@ async function uploadVideoForServerProcessing(
 	folderId: Folder.FolderId | undefined,
 	orgId: Organisation.OrganisationId,
 	setUploadStatus: (state: UploadStatus | undefined) => void,
+	audio?: AudioUploadExtension,
+	second?: { file: File; audio: AudioUploadExtension },
 ) {
 	try {
 		setUploadStatus({ status: "parsing" });
@@ -194,6 +221,8 @@ async function uploadVideoForServerProcessing(
 			resolution,
 			folderId,
 			orgId,
+			audio,
+			secondAudio: second?.audio,
 		});
 
 		const uploadId = videoData.id;
@@ -253,13 +282,40 @@ async function uploadVideoForServerProcessing(
 
 		const progressTracker = createProgressTracker();
 
+		// The second file goes first; the bar covers both by size.
+		const secondShare =
+			second && videoData.secondUpload
+				? second.file.size / Math.max(1, second.file.size + file.size)
+				: 0;
+		if (second && videoData.secondUpload) {
+			try {
+				await uploadWithTarget({
+					target: videoData.secondUpload.uploadTarget,
+					body: second.file,
+					fileName: second.file.name,
+					onProgress: ({ loaded, total }) => {
+						setUploadStatus({
+							status: "uploadingVideo",
+							capId: uploadId,
+							progress: (loaded / total) * secondShare * 100,
+							thumbnailUrl: undefined,
+						});
+					},
+				});
+			} catch (uploadError) {
+				await deleteFailedImport(uploadId);
+				throw uploadError;
+			}
+		}
+
 		try {
 			await uploadWithTarget({
 				target: videoData.uploadTarget,
 				body: file,
 				fileName: file.name || "pasted-video.mp4",
 				onProgress: ({ loaded, total }) => {
-					const percent = (loaded / total) * 100;
+					const percent =
+						(secondShare + (loaded / total) * (1 - secondShare)) * 100;
 					setUploadStatus({
 						status: "uploadingVideo",
 						capId: uploadId,

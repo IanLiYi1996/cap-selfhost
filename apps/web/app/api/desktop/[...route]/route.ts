@@ -3,6 +3,7 @@ import { handle } from "hono/vercel";
 
 import { corsMiddleware } from "../../utils";
 
+import * as meetingUpload from "./meeting-upload";
 import * as meetings from "./meetings";
 import * as root from "./root";
 import * as s3Config from "./s3Config";
@@ -17,6 +18,7 @@ const app = new Hono()
 	.route("/session", session.app)
 	.route("/storage", storage.app)
 	.route("/video", video.app)
+	.route("/meetings/upload", meetingUpload.app)
 	.route("/meetings", meetings.app)
 	.route("/", root.app);
 

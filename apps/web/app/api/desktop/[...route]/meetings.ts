@@ -17,6 +17,7 @@ import {
 	createAssemblyAIClient,
 	getAssemblyAITranscriptionOptions,
 } from "@/lib/assemblyai";
+import { isAwsTranscribeConfigured } from "@/lib/aws-transcribe";
 import { isNoSpokenAudioError } from "@/lib/live-transcribe-core";
 import {
 	gatewayAvailable,
@@ -32,6 +33,7 @@ import {
 	meetingAuthBlocked,
 	meetingAuthFailureLimited,
 } from "@/lib/meetings/auth-failures";
+import { transcribeMeetingClip } from "@/lib/meetings/aws-clip";
 import {
 	consumeMeetingAudioBudget,
 	consumeMeetingBodyBudget,
@@ -90,6 +92,7 @@ import {
 	MEETING_CLIP_MIN_SAMPLES,
 	parseWavClip,
 } from "@/lib/meetings/wav";
+import { organizationGlossary } from "@/lib/transcribe-vocabulary-store";
 import { getAuth } from "../../utils";
 
 const rateLimited = (
@@ -153,8 +156,9 @@ function isConfigured(feature: Feature, config: MeetingsAiConfig): boolean {
 		const env = serverEnv();
 		return (
 			config.transcriptionEnabled &&
-			Boolean(env.ASSEMBLY_API_KEY) &&
-			isCapSpeechService(env.ASSEMBLY_BASE_URL)
+			(isAwsTranscribeConfigured() ||
+				(Boolean(env.ASSEMBLY_API_KEY) &&
+					isCapSpeechService(env.ASSEMBLY_BASE_URL)))
 		);
 	}
 	return (
@@ -212,6 +216,25 @@ function admit(
 			outcome: "not_configured",
 		};
 	return null;
+}
+
+/**
+ * The organization's custom vocabulary and correction targets join the
+ * app's own list, so notes and answers spell names and terms the way the
+ * organization does even where recognition missed them.
+ */
+async function withOrganizationGlossary<T extends { vocabulary: string[] }>(
+	input: T,
+	orgId: string | null | undefined,
+): Promise<T> {
+	const glossary = await organizationGlossary(orgId);
+	if (glossary.length === 0) return input;
+	const seen = new Set(input.vocabulary.map((term) => term.toLowerCase()));
+	const added = glossary.filter((term) => !seen.has(term.toLowerCase()));
+	return {
+		...input,
+		vocabulary: [...input.vocabulary, ...added].slice(0, 200),
+	};
 }
 
 app.get("/capabilities", async (c) => {
@@ -357,13 +380,31 @@ app.post("/transcribe", async (c) => {
 		AbortSignal.timeout(TRANSCRIBE_DEADLINE_MS),
 	]);
 	try {
-		const result = await transcribeClip(
-			body.bytes,
-			query.data,
-			clip.durationMs,
-			signal,
-			user.id,
-		);
+		const result = isAwsTranscribeConfigured()
+			? {
+					...(await transcribeMeetingClip({
+						wav: body.bytes,
+						language: query.data.language,
+						keywords: query.data.keywords,
+						orgId: user.activeOrganizationId ?? null,
+						signal,
+						clipId: query.data.speakers
+							? `${query.data.speakers.session}:${query.data.speakers.seq}`
+							: undefined,
+						speakers: query.data.speakers
+							? { userId: user.id, session: query.data.speakers.session }
+							: undefined,
+						userId: user.id,
+					})),
+					durationMs: clip.durationMs,
+				}
+			: await transcribeClip(
+					body.bytes,
+					query.data,
+					clip.durationMs,
+					signal,
+					user.id,
+				);
 		log({
 			outcome: "ok",
 			status: 200,
@@ -872,7 +913,10 @@ app.post("/notes", async (c) => {
 		return rateLimited(bodyBudget.retryAfterSeconds);
 	}
 
-	let input = body.data;
+	let input = await withOrganizationGlossary(
+		body.data,
+		user.activeOrganizationId,
+	);
 	const trialMeeting = access === "trial" ? input.meetingId : undefined;
 	if (access === "trial") {
 		const fit = fitTrialInput(input, body.inputBytes);
@@ -986,7 +1030,10 @@ app.post("/ask", async (c) => {
 		return rateLimited(bodyBudget.retryAfterSeconds);
 	}
 
-	const input = body.data;
+	const input = await withOrganizationGlossary(
+		body.data,
+		user.activeOrganizationId,
+	);
 	let transcriptBytes: number | undefined;
 	if (access === "trial") {
 		const budget = trialTranscriptBudget(input, body.inputBytes);

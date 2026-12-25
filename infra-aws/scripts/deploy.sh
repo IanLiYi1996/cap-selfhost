@@ -110,8 +110,37 @@ BPA_MODE="$(aws ec2 describe-vpc-block-public-access-options \
 case "$BPA_MODE" in
 off) ;;
 block-ingress | block-bidirectional)
-	BPA_CONTEXT=(-c bpaExclusions=true)
-	note "VPC Block Public Access is $BPA_MODE: excluding the load balancer's subnets"
+	# Exclusions the stack already owns stay with the stack (dropping the flag
+	# would delete them and cut the site off). Otherwise, if someone has already
+	# excluded every load balancer subnet outside the stack, a second exclusion
+	# for the same subnet fails the deploy, so those are left to their owner.
+	STACK_BPA="$(aws cloudformation describe-stack-resources --stack-name "$STACK" \
+		--query "length(StackResources[?ResourceType=='AWS::EC2::VPCBlockPublicAccessExclusion'])" \
+		--output text 2>/dev/null || echo 0)"
+	ALB_ARN="$(aws cloudformation describe-stack-resources --stack-name "$STACK" \
+		--query "StackResources[?ResourceType=='AWS::ElasticLoadBalancingV2::LoadBalancer'].PhysicalResourceId | [0]" \
+		--output text 2>/dev/null || true)"
+	ALB_SUBNETS=""
+	case "$ALB_ARN" in arn:*)
+		ALB_SUBNETS="$(aws elbv2 describe-load-balancers --load-balancer-arns "$ALB_ARN" \
+			--query "LoadBalancers[0].AvailabilityZones[].SubnetId" --output text 2>/dev/null || true)" ;;
+	esac
+	EXCLUDED="$(aws ec2 describe-vpc-block-public-access-exclusions --max-results 1000 \
+		--query "VpcBlockPublicAccessExclusions[?InternetGatewayExclusionMode=='allow-bidirectional' && (State=='create-complete' || State=='update-complete')].ResourceArn" \
+		--output text 2>/dev/null || true)"
+	EXCLUDED_ELSEWHERE=false
+	if [ "$STACK_BPA" = 0 ] && [ -n "$ALB_SUBNETS" ]; then
+		EXCLUDED_ELSEWHERE=true
+		for subnet in $ALB_SUBNETS; do
+			case " $EXCLUDED " in *"subnet/$subnet"*) ;; *) EXCLUDED_ELSEWHERE=false ;; esac
+		done
+	fi
+	if $EXCLUDED_ELSEWHERE; then
+		note "VPC Block Public Access is $BPA_MODE: the load balancer's subnets are already excluded outside the stack; leaving them"
+	else
+		BPA_CONTEXT=(-c bpaExclusions=true)
+		note "VPC Block Public Access is $BPA_MODE: excluding the load balancer's subnets"
+	fi
 	if [ "$BPA_MODE" = block-bidirectional ]; then
 		note "warning: bidirectional mode also blocks the NAT gateway's way out (Bedrock, Transcribe); see DEPLOY.md"
 	fi

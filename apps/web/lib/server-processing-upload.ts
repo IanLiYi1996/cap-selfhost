@@ -15,6 +15,11 @@ import { Option } from "effect";
 import { revalidatePath } from "next/cache";
 import { requirePersonalFolder } from "@/actions/folders/require-personal-folder";
 import { requireOrganizationAccess } from "@/actions/organization/authorization";
+import {
+	type AudioUploadExtension,
+	audioContentType,
+	secondAudioKey,
+} from "@/lib/audio-upload-types";
 import { runPromise } from "@/lib/server";
 
 /**
@@ -32,6 +37,11 @@ export interface CreateForProcessingResult {
 	bucketId: string | null;
 	storageIntegrationId: string | null;
 	uploadTarget: Storage.UploadTarget;
+	/** Where the second file of a two-file audio upload goes. */
+	secondUpload: {
+		rawFileKey: string;
+		uploadTarget: Storage.UploadTarget;
+	} | null;
 	presignedPostData: {
 		url: string;
 		fields: Record<string, string>;
@@ -46,14 +56,21 @@ export async function createServerProcessingUpload(
 		resolution,
 		folderId,
 		orgId,
+		audio,
+		secondAudio,
 	}: {
 		duration?: number;
 		title?: string;
 		resolution?: string;
 		folderId?: Folder.FolderId;
 		orgId: Organisation.OrganisationId;
+		/** An audio file, which processing puts over a black picture. */
+		audio?: AudioUploadExtension;
+		/** A second audio file, mixed with the first. */
+		secondAudio?: AudioUploadExtension;
 	},
 ): Promise<CreateForProcessingResult> {
+	if (secondAudio && !audio) throw new Error("A second file needs audio");
 	if (!userIsPro(user)) throw new Error("upgrade_required");
 
 	await requireOrganizationAccess(user.id, orgId);
@@ -66,7 +83,7 @@ export async function createServerProcessingUpload(
 		month: "long",
 	})} ${date.getFullYear()}`;
 
-	const rawFileKey = `${user.id}/${videoId}/raw-upload.mp4`;
+	const rawFileKey = `${user.id}/${videoId}/raw-upload.${audio ?? "mp4"}`;
 	const videoTitle =
 		title?.trim().slice(0, 255) || `Cap Upload - ${formattedDate}`;
 
@@ -74,7 +91,7 @@ export async function createServerProcessingUpload(
 		user.id,
 		rawFileKey,
 		{
-			contentType: "video/mp4",
+			contentType: audio ? audioContentType(audio) : "video/mp4",
 			videoTitle,
 			method: "put",
 			fields: {
@@ -85,6 +102,23 @@ export async function createServerProcessingUpload(
 		},
 		orgId,
 	).pipe(runPromise);
+
+	const secondKey =
+		audio && secondAudio ? secondAudioKey(rawFileKey, secondAudio) : null;
+	const secondTarget =
+		secondKey && secondAudio
+			? await StorageService.createUploadTargetForUser(
+					user.id,
+					secondKey,
+					{
+						contentType: audioContentType(secondAudio),
+						videoTitle,
+						method: "put",
+						fields: { "x-amz-meta-userid": user.id },
+					},
+					orgId,
+				).pipe(runPromise)
+			: null;
 
 	await db().transaction(async (tx) => {
 		await tx.insert(videos).values({
@@ -97,6 +131,7 @@ export async function createServerProcessingUpload(
 			storageIntegrationId: Option.getOrNull(uploadResult.storageIntegrationId),
 			public: await getNewVideoPublic(orgId),
 			...(folderId ? { folderId } : {}),
+			...(secondKey ? { metadata: { audioMixKey: secondKey } } : {}),
 		});
 
 		await tx.insert(videoUploads).values({
@@ -118,6 +153,10 @@ export async function createServerProcessingUpload(
 		bucketId: Option.getOrNull(uploadResult.bucketId),
 		storageIntegrationId: Option.getOrNull(uploadResult.storageIntegrationId),
 		uploadTarget: uploadResult.upload,
+		secondUpload:
+			secondKey && secondTarget
+				? { rawFileKey: secondKey, uploadTarget: secondTarget.upload }
+				: null,
 		presignedPostData:
 			uploadResult.upload.type === "s3Post"
 				? {

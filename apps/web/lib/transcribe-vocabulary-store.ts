@@ -30,6 +30,11 @@ import {
 	vocabularyFileTooLarge,
 	vocabularyName,
 } from "@/lib/transcribe-vocabulary";
+import {
+	type CorrectionProblem,
+	type CorrectionRule,
+	parseCorrections,
+} from "@/lib/transcript-corrections";
 
 /**
  * The text an admin typed is kept next to the files Transcribe reads, in the
@@ -248,5 +253,91 @@ export async function readyVocabularies(
 	} catch (error) {
 		console.error("[transcribe-vocabulary] lookup failed", error);
 		return {};
+	}
+}
+
+const correctionsKey = (orgId: string) => `${prefix(orgId)}/corrections.json`;
+
+export async function loadCorrectionsSource(
+	orgId: string,
+): Promise<VocabularySource | null> {
+	const { s3, bucket } = clients();
+	try {
+		const object = await s3.send(
+			new GetObjectCommand({ Bucket: bucket, Key: correctionsKey(orgId) }),
+		);
+		const value = JSON.parse(
+			(await object.Body?.transformToString()) ?? "",
+		) as VocabularySource;
+		return value?.version === 1 ? value : null;
+	} catch (error) {
+		if (error instanceof NoSuchKey) return null;
+		throw error;
+	}
+}
+
+export async function saveCorrections(
+	orgId: string,
+	text: string,
+	userId: string,
+): Promise<{ ok: true } | { ok: false; problems: CorrectionProblem[] }> {
+	const { problems } = parseCorrections(text);
+	if (problems.length > 0) return { ok: false, problems };
+	const { s3, bucket } = clients();
+	await s3.send(
+		new PutObjectCommand({
+			Bucket: bucket,
+			Key: correctionsKey(orgId),
+			Body: JSON.stringify({
+				version: 1,
+				text,
+				updatedAt: new Date().toISOString(),
+				updatedBy: userId,
+			} satisfies VocabularySource),
+			ContentType: "application/json",
+		}),
+	);
+	return { ok: true };
+}
+
+/** The organization's corrections; none when they cannot be read, rather
+ * than failing the transcription. */
+export async function correctionRules(
+	orgId: string | null | undefined,
+): Promise<CorrectionRule[]> {
+	if (!orgId) return [];
+	try {
+		const source = await loadCorrectionsSource(orgId);
+		return source ? parseCorrections(source.text).rules : [];
+	} catch (error) {
+		console.error("[transcript-corrections] lookup failed", error);
+		return [];
+	}
+}
+
+/**
+ * How the organization writes its names and terms: each vocabulary term as
+ * it is shown, and the right side of each correction. Empty when nothing is
+ * set or it cannot be read.
+ */
+export async function organizationGlossary(
+	orgId: string | null | undefined,
+): Promise<string[]> {
+	if (!orgId) return [];
+	try {
+		const [vocabulary, corrections] = await Promise.all([
+			loadVocabularySource(orgId),
+			correctionRules(orgId),
+		]);
+		const terms = [
+			...parseVocabulary(vocabulary?.text ?? "").terms.map(
+				(term) => term.displayAs ?? term.phrase.replace(/-/g, " "),
+			),
+			...corrections.map((rule) => rule.right),
+		];
+		return [...new Set(terms.map((term) => term.trim()).filter(Boolean))];
+	} catch (error) {
+		console.error("[transcribe-vocabulary] glossary lookup failed", error);
+		return [];
 	}
 }

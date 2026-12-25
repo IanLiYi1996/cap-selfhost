@@ -37,6 +37,12 @@ export interface VideoMetadata {
 		startedAt?: string;
 	};
 	transcribeOnView?: boolean;
+	/** Uploaded as audio and shown over a black picture. */
+	audioOnly?: boolean;
+	/** A second audio file processing mixes with the upload (both sides of a
+	 * meeting). */
+	audioMixKey?: string;
+	transcriptionQueuedAt?: string;
 	loomPreviewGif?: {
 		status: "pending" | "started" | "complete";
 		startedAt?: string;

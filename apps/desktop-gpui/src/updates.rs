@@ -439,6 +439,14 @@ pub(crate) fn schedule_startup_check(cx: &mut App) {
         restart_prompt: RestartPromptState::default(),
     });
 
+    // A self-hosted build (CAP_SELFHOST_BUILD set at compile time) carries
+    // changes the official releases do not; installing one of those would
+    // silently replace it, so it never checks on its own.
+    if option_env!("CAP_SELFHOST_BUILD").is_some() {
+        tracing::info!("self-hosted build: automatic update checks are off");
+        return;
+    }
+
     #[cfg(debug_assertions)]
     if let Some(version) = harness_update_version() {
         simulate_update(version, cx);

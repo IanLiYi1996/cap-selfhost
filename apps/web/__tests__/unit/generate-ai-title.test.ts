@@ -35,10 +35,12 @@ vi.mock("workflow", () => ({
 vi.mock("server-only", () => ({}));
 
 import {
+	countTranscriptSpeakers,
 	getAiContentGuidelines,
 	getAiLanguageInstruction,
 	parseAiResponse,
 	shouldReplaceVideoTitle,
+	transcriptCaveat,
 } from "@/workflows/generate-ai";
 
 describe("parseAiResponse", () => {
@@ -234,5 +236,41 @@ describe("getAiContentGuidelines", () => {
 		expect(getAiContentGuidelines(120).chapters).toContain(
 			"fewest chapters needed",
 		);
+	});
+});
+
+describe("meeting summaries", () => {
+	const segment = (text: string, start = 0) => ({
+		start,
+		end: start + 1,
+		text,
+	});
+
+	it("counts the voices the captions name", () => {
+		expect(
+			countTranscriptSpeakers([
+				segment("Speaker A: 开始吧"),
+				segment("继续"),
+				segment("Speaker B: 好的"),
+				segment("Speaker A: 那么"),
+			]),
+		).toBe(2);
+		expect(countTranscriptSpeakers([segment("just me talking")])).toBe(0);
+	});
+
+	it("writes minutes instead of a first-person account for meetings", () => {
+		const { summary } = getAiContentGuidelines(3600, true);
+		expect(summary).toContain("meeting minutes");
+		expect(summary).toContain("action items");
+		expect(summary).toContain("待办");
+		expect(summary).toContain("Never write in the first person");
+		expect(getAiContentGuidelines(3600).summary).toContain('use "I"');
+	});
+
+	it("carries the organization's spellings into every prompt", () => {
+		expect(transcriptCaveat(["工单", "GraphRAG"])).toContain(
+			"write it exactly this way:\n  - 工单\n  - GraphRAG",
+		);
+		expect(transcriptCaveat([])).toContain("misheard words");
 	});
 });

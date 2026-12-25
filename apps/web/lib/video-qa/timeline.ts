@@ -27,7 +27,10 @@ type VideoRow = typeof videos.$inferSelect;
  * have no visual timeline (they still get transcript-only answers).
  */
 export const canBuildVisualTimeline = (video: VideoRow) =>
-	!video.isScreenshot && !video.bucket && isWhisperConfigured();
+	!video.isScreenshot &&
+	!video.metadata?.audioOnly &&
+	!video.bucket &&
+	isWhisperConfigured();
 
 export async function ensureVisualTimeline(
 	video: VideoRow,

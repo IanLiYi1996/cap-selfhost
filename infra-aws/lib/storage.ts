@@ -60,6 +60,15 @@ export class Storage extends Construct {
 					maxAge: 3000,
 				},
 			],
+			// Working state that is only useful for a while: desktop meeting
+			// tracks' speaker samples, and clips kept while diagnosing.
+			lifecycleRules: [
+				{
+					prefix: "system/meeting-speakers/",
+					expiration: cdk.Duration.days(7),
+				},
+				{ prefix: "system/meeting-debug/", expiration: cdk.Duration.days(3) },
+			],
 		});
 
 		const publicKey = new cloudfront.PublicKey(this, "SigningPublicKey", {

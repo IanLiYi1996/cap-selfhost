@@ -6,9 +6,13 @@ import { faRectangleList } from "@fortawesome/free-solid-svg-icons/faRectangleLi
 import { faRotateRight } from "@fortawesome/free-solid-svg-icons/faRotateRight";
 import { Edit3 } from "lucide-react";
 import { useRef, useState } from "react";
-import ReactMarkdown from "react-markdown";
 import { FontAwesomeIcon } from "@/components/FontAwesomeIcon";
 import { formatPlayerTime } from "@/lib/player-time";
+import {
+	loadMarkdown,
+	type RenderedSummary,
+	SummaryText,
+} from "../SummaryText";
 import { type SummaryEditingState, SummaryEditor } from "./SummaryEditor";
 
 type AiGenerationStatus =
@@ -40,6 +44,7 @@ interface SummaryProps {
 	transcriptionStatus?: string | null;
 	duration?: number | null;
 	onEditingStateChange?: (state: SummaryEditingState) => void;
+	renderedSummary?: RenderedSummary | null;
 }
 
 const SkeletonLoader = () => (
@@ -82,6 +87,7 @@ export const Summary: React.FC<SummaryProps> = ({
 	transcriptionStatus,
 	duration,
 	onEditingStateChange,
+	renderedSummary,
 }) => {
 	const [isEditing, setIsEditing] = useState(false);
 	const [saved, setSaved] = useState(false);
@@ -116,6 +122,8 @@ export const Summary: React.FC<SummaryProps> = ({
 			aria-label="Edit summary and chapters"
 			onClick={() => {
 				setSaved(false);
+				// Shows the saved text, which the server has not rendered.
+				void loadMarkdown();
 				setIsEditing(true);
 			}}
 		>
@@ -129,14 +137,15 @@ export const Summary: React.FC<SummaryProps> = ({
 		}
 	};
 
-	const handleRetry = async () => {
+	const handleRetry = async (regenerate = false) => {
 		setIsRetrying(true);
 		setRetryError(null);
 
 		try {
-			const response = await fetch(`/api/videos/${videoId}/retry-ai`, {
-				method: "POST",
-			});
+			const response = await fetch(
+				`/api/videos/${videoId}/retry-ai${regenerate ? "?regenerate=1" : ""}`,
+				{ method: "POST" },
+			);
 
 			if (!response.ok) {
 				const data = await response.json();
@@ -260,7 +269,7 @@ export const Summary: React.FC<SummaryProps> = ({
 							<Button
 								variant="gray"
 								size="sm"
-								onClick={handleRetry}
+								onClick={() => handleRetry()}
 								disabled={isRetrying}
 							>
 								<FontAwesomeIcon
@@ -286,16 +295,35 @@ export const Summary: React.FC<SummaryProps> = ({
 					{canEdit && (
 						<div className="flex items-center justify-between gap-2">
 							<output className="text-xs text-gray-10">
-								{saved ? "Changes saved" : "Summary and chapters"}
+								{retryError ??
+									(saved ? "Changes saved" : "Summary and chapters")}
 							</output>
-							{editButton}
+							<div className="flex gap-2 items-center">
+								{aiGenerationStatus === "COMPLETE" && (
+									<Button
+										type="button"
+										variant="gray"
+										size="sm"
+										aria-label="Write the summary and chapters again"
+										disabled={isRetrying}
+										onClick={() => handleRetry(true)}
+									>
+										<FontAwesomeIcon
+											icon={faRotateRight}
+											className={`mr-1.5 size-3 ${isRetrying ? "animate-spin" : ""}`}
+										/>
+										{isRetrying ? "Regenerating..." : "Regenerate"}
+									</Button>
+								)}
+								{editButton}
+							</div>
 						</div>
 					)}
 					{aiData?.summary && (
 						<div>
 							<h3 className="text-lg font-medium">Summary</h3>
 							<div className="text-sm text-gray-12 prose prose-sm prose-gray max-w-none prose-p:my-2 prose-ul:my-2 prose-li:my-0 prose-strong:text-gray-12">
-								<ReactMarkdown>{aiData.summary}</ReactMarkdown>
+								<SummaryText text={aiData.summary} rendered={renderedSummary} />
 							</div>
 						</div>
 					)}
