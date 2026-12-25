@@ -24,8 +24,9 @@ concurrency:
   group: desktop-macos-selfhost
   cancel-in-progress: false
 
+# Writing contents is for publishing the release at the end.
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -118,3 +119,35 @@ jobs:
           path: ${{ runner.temp }}/Cap-selfhost-${{ env.VERSION }}-arm64.dmg
           retention-days: 14
           if-no-files-found: error
+
+      # Every build becomes the latest release. The DMG is attached twice:
+      # under its versioned name, and as Cap-selfhost-arm64.dmg, which
+      # releases/latest/download/Cap-selfhost-arm64.dmg (linked from the
+      # README) always resolves to.
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: desktop-v${{ env.VERSION }}-selfhost.${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          versioned="$RUNNER_TEMP/Cap-selfhost-$VERSION-arm64.dmg"
+          latest="$RUNNER_TEMP/Cap-selfhost-arm64.dmg"
+          cp "$versioned" "$latest"
+          {
+            echo "Cap 桌面端自建版 $VERSION(Apple 芯片),构建自 \`${GITHUB_SHA::7}\`。"
+            echo
+            echo "本次提交:$(git log -1 --format=%s)"
+            echo
+            echo "- 会议录音自动进 Cap 库(会议笔记开着“保留音频”时)"
+            echo "- 不自动更新,官方版本不会覆盖它"
+            echo
+            echo "临时签名,没有苹果开发者签名。安装、重置授权的步骤见 [README 的“Mac 桌面端”一节]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY#mac-桌面端自建版)。"
+            echo
+            echo "构建:$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          } > "$RUNNER_TEMP/notes.md"
+          gh release create "$TAG" "$versioned" "$latest" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "Cap 桌面端自建版 $VERSION (Apple 芯片) #${{ github.run_number }}" \
+            --notes-file "$RUNNER_TEMP/notes.md" \
+            --latest
