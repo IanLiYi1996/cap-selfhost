@@ -58,6 +58,7 @@ const getAffectedRows = (result: unknown) => {
 export async function startAiGeneration(
 	videoId: Video.VideoId,
 	userId: string,
+	options: { regenerate?: boolean } = {},
 ): Promise<GenerateAiResult> {
 	if (!isAiConfigured()) {
 		return {
@@ -104,6 +105,7 @@ export async function startAiGeneration(
 	}
 
 	if (
+		!options.regenerate &&
 		metadata.aiGenerationStatus === "COMPLETE" &&
 		metadata.summary &&
 		metadata.summary !== LEGACY_AI_SUMMARY_FALLBACK &&
@@ -136,7 +138,9 @@ export async function startAiGeneration(
 			};
 		}
 
-		await start(generateAiWorkflow, [{ videoId, userId }]);
+		await start(generateAiWorkflow, [
+			{ videoId, userId, ...(options.regenerate ? { regenerate: true } : {}) },
+		]);
 
 		return {
 			success: true,

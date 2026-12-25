@@ -1,3 +1,5 @@
+import { audioUploadExtension } from "@/lib/audio-upload-types";
+
 type MediaFileLike = Pick<File, "name" | "type">;
 
 export const isSupportedVideoFile = (file: MediaFileLike) =>
@@ -12,5 +14,13 @@ export const getSupportedImageContentType = (file: MediaFileLike) => {
 	return null;
 };
 
+/** Audio becomes a Cap over a black picture (see lib/audio-only-upload.ts). */
+export const getSupportedAudioExtension = (file: MediaFileLike) =>
+	file.type.startsWith("video/")
+		? null
+		: audioUploadExtension(file.name, file.type);
+
 export const isSupportedMediaFile = (file: MediaFileLike) =>
-	getSupportedImageContentType(file) !== null || isSupportedVideoFile(file);
+	getSupportedImageContentType(file) !== null ||
+	isSupportedVideoFile(file) ||
+	getSupportedAudioExtension(file) !== null;

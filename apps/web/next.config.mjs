@@ -187,6 +187,11 @@ const nextConfig = {
 				permanent: true,
 			},
 			{
+				source: "/blackfriday",
+				destination: "/pricing",
+				permanent: false,
+			},
+			{
 				source: "/docs/api",
 				destination: "/docs/api/get-started",
 				permanent: false,

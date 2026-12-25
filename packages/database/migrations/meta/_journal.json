@@ -537,8 +537,8 @@
 		{
 			"idx": 76,
 			"version": "5",
-			"when": 1796030648193,
-			"tag": "0076_mcp_token_scopes",
+			"when": 1797516605902,
+			"tag": "0076_mcp_oauth_scope",
 			"breakpoints": true
 		},
 		{

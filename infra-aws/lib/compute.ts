@@ -113,6 +113,14 @@ export class Compute extends Construct {
 				],
 			}),
 		);
+		// Synchronous transcription (no resource type). It reads its input from
+		// the recordings bucket with this role's own S3 access.
+		this.taskRole.addToPolicy(
+			new iam.PolicyStatement({
+				actions: ["transcribe:TranscribeAudio"],
+				resources: ["*"],
+			}),
+		);
 		// Organizations' custom vocabularies (cap-vocab-<orgId>-<language>).
 		// CreateVocabulary has no resource type; the rest are scoped by name.
 		// Transcribe reads the vocabulary file from the recordings bucket with

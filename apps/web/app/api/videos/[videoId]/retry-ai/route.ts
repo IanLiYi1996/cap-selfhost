@@ -60,7 +60,13 @@ export async function POST(
 
 		const metadata = (video.metadata as VideoMetadata) || {};
 
+		// The owner can ask for a new summary of a finished one (after the
+		// summary prompts or the organization's vocabulary changed).
+		const regenerate =
+			new URL(request.url).searchParams.get("regenerate") === "1" &&
+			metadata.aiGenerationStatus === "COMPLETE";
 		const canRetry =
+			regenerate ||
 			!metadata.aiGenerationStatus ||
 			metadata.aiGenerationStatus === "ERROR" ||
 			metadata.aiGenerationStatus === "SKIPPED" ||
@@ -108,7 +114,9 @@ export async function POST(
 			);
 		}
 
-		const result = await startAiGeneration(videoId, video.ownerId);
+		const result = await startAiGeneration(videoId, video.ownerId, {
+			regenerate,
+		});
 
 		if (!result.success) {
 			return Response.json({ error: result.message }, { status: 500 });

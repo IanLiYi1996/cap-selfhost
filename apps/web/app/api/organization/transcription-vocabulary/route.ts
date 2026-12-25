@@ -4,7 +4,9 @@ import type { Organisation } from "@cap/web-domain";
 import { isAwsTranscribeConfigured } from "@/lib/aws-transcribe";
 import { organizationRole } from "@/lib/organization-admin";
 import {
+	loadCorrectionsSource,
 	loadVocabularySource,
+	saveCorrections,
 	saveVocabulary,
 	vocabularyStates,
 } from "@/lib/transcribe-vocabulary-store";
@@ -45,12 +47,16 @@ export async function GET() {
 	if (!isAwsTranscribeConfigured()) return Response.json({ enabled: false });
 	const session = await vocabularySession(await getCurrentUser());
 	if (!session.ok) return session.response;
-	const source = await loadVocabularySource(session.orgId);
+	const [source, corrections] = await Promise.all([
+		loadVocabularySource(session.orgId),
+		loadCorrectionsSource(session.orgId),
+	]);
 	return Response.json({
 		enabled: true,
 		canEdit: session.canEdit,
 		text: source?.text ?? "",
 		updatedAt: source?.updatedAt ?? null,
+		corrections: corrections?.text ?? "",
 		languages: await vocabularyStates(session.orgId, source),
 	});
 }
@@ -74,7 +80,24 @@ export async function PUT(request: Request) {
 	}
 	const body = (await request.json().catch(() => null)) as {
 		text?: unknown;
+		corrections?: unknown;
 	} | null;
+	if (
+		typeof body?.corrections === "string" &&
+		body.corrections.length <= MAX_TEXT_LENGTH
+	) {
+		const saved = await saveCorrections(
+			session.orgId,
+			body.corrections,
+			session.user.id,
+		);
+		return saved.ok
+			? Response.json({ saved: true })
+			: Response.json(
+					{ error: "Fix these lines first.", problems: saved.problems },
+					{ status: 422 },
+				);
+	}
 	if (typeof body?.text !== "string" || body.text.length > MAX_TEXT_LENGTH) {
 		return Response.json({ error: "Send the list as text." }, { status: 400 });
 	}

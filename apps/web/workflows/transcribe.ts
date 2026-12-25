@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { db } from "@cap/database";
 import {
 	organizations,
+	users,
 	videoEdits,
 	videos,
 	videoUploads,
@@ -15,12 +16,14 @@ import { Storage } from "@cap/web-backend/src/Storage/index";
 import {
 	type AiGenerationLanguage,
 	parseAiGenerationLanguage,
+	type User,
 	Video,
 } from "@cap/web-domain";
-import { and, eq, isNull, sql } from "drizzle-orm";
+import { and, count, eq, gte, isNull, lt, or, sql } from "drizzle-orm";
 import { Either, Option, Schema } from "effect";
-import { FatalError } from "workflow";
+import { FatalError, sleep } from "workflow";
 import { start } from "workflow/api";
+import { isAiGenerationEnabledForUser } from "@/lib/ai-generation-entitlement";
 import {
 	createAssemblyAIClient,
 	getAssemblyAITranscriptionOptions,
@@ -30,7 +33,12 @@ import {
 	ENHANCED_AUDIO_EXTENSION,
 	enhanceAudioFromUrl,
 } from "@/lib/audio-enhance";
-import { checkHasAudioTrack, extractAudioFromUrl } from "@/lib/audio-extract";
+import {
+	checkHasAudioTrack,
+	cutMp3,
+	extractAudioFromUrl,
+	mp3StretchesToWav,
+} from "@/lib/audio-extract";
 import {
 	isAwsTranscribeConfigured,
 	runTranscribeJob,
@@ -38,6 +46,7 @@ import {
 	transcribeJobName,
 	transcribeOutputKey,
 } from "@/lib/aws-transcribe";
+import { SAMPLE_GAP_SECONDS } from "@/lib/aws-transcribe-sync";
 import {
 	createEditTranscript,
 	editTranscriptWordsToCaptionVtt,
@@ -47,6 +56,12 @@ import {
 } from "@/lib/edit-transcript";
 import { encryptEditTranscriptObject } from "@/lib/edit-transcript-storage";
 import { startAiGeneration } from "@/lib/generate-ai";
+import {
+	IMPORT_TRANSCRIPTION_LIMIT,
+	IMPORT_TRANSCRIPTION_MAX_WAIT_MS,
+	IMPORT_TRANSCRIPTION_SETTLE_SECONDS,
+	importTranscriptionWaitSeconds,
+} from "@/lib/import-transcription-queue";
 import { queueKnowledgeIndex } from "@/lib/knowledge/queue";
 import { getLiveTranscriptObjectKey } from "@/lib/live-transcribe-core";
 import {
@@ -55,10 +70,17 @@ import {
 	isMediaServerConfigured,
 	probeVideoViaMediaServer,
 } from "@/lib/media-client";
+import { isMediaProcessingSuspended } from "@/lib/media-processing-policy";
 import { planSegmentsAudioExtraction } from "@/lib/segments-audio";
 import { downloadConcatenatedSegments } from "@/lib/segments-audio-download";
 import { fetchStorageUrl } from "@/lib/storage-fetch";
-import { readyVocabularies } from "@/lib/transcribe-vocabulary-store";
+import {
+	correctionRules,
+	organizationGlossary,
+	readyVocabularies,
+} from "@/lib/transcribe-vocabulary-store";
+import { applyCorrections } from "@/lib/transcript-corrections";
+import { fixMisheardWords } from "@/lib/transcript-word-fixes";
 import { ensureVisualTimeline } from "@/lib/video-qa/timeline";
 import { decodeStorageVideo } from "@/lib/video-storage";
 import {
@@ -66,6 +88,7 @@ import {
 	isWhisperConfigured,
 	pollWhisperOutput,
 	startWhisperTask,
+	type WhisperWord,
 	whisperOutputKey,
 	whisperPollAttempts,
 	whisperResultToEditResult,
@@ -82,6 +105,11 @@ interface TranscribeWorkflowPayload {
 	 * back to the normal post-mux queue if that isn't possible.
 	 */
 	earlyFromSegments?: boolean;
+	/**
+	 * Imports are transcribed on their first view, and a whole library can be
+	 * opened at once, so each one waits behind its workspace's earlier ones.
+	 */
+	queuedAt?: string;
 }
 
 interface VideoData {
@@ -112,11 +140,28 @@ export async function transcribeVideoWorkflow(
 ) {
 	"use workflow";
 
-	const { videoId, userId, aiGenerationEnabled } = payload;
+	const { videoId, queuedAt } = payload;
+	let { userId, aiGenerationEnabled } = payload;
 
 	let videoData: VideoData;
 	try {
+		if (queuedAt && !(await waitForImportTurn(videoId, queuedAt))) {
+			return { success: true, message: "Transcription is no longer queued" };
+		}
 		videoData = await validateVideo(videoId);
+		if (queuedAt) {
+			// The video can change hands, or its owner be suspended, during the wait.
+			userId = videoData.video.ownerId;
+			const owner = await readOwnerAccess(userId);
+			if (owner.suspended) {
+				await releaseTranscription(videoId);
+				return {
+					success: false,
+					message: "Transcription is unavailable for this account",
+				};
+			}
+			aiGenerationEnabled &&= owner.aiGenerationEnabled;
+		}
 	} catch (error) {
 		await markError(videoId);
 		throw error;
@@ -153,7 +198,7 @@ export async function transcribeVideoWorkflow(
 				// run and been rejected by our claim, so we cannot rely on it firing
 				// again.
 				await cleanupTempAudio(videoId, userId, videoData.video);
-				await deferEarlyTranscription(videoId);
+				await releaseTranscription(videoId);
 				await requeueAfterEarlyDefer(videoId, userId, aiGenerationEnabled);
 				return {
 					success: true,
@@ -324,6 +369,96 @@ export async function backfillEditTranscriptWorkflow(
 	}
 }
 
+async function waitForImportTurn(
+	videoId: string,
+	queuedAt: string,
+): Promise<boolean> {
+	let waitSeconds = IMPORT_TRANSCRIPTION_SETTLE_SECONDS;
+	let waitedMs = 0;
+
+	while (waitedMs < IMPORT_TRANSCRIPTION_MAX_WAIT_MS) {
+		await sleep(`${waitSeconds}s`);
+		waitedMs += waitSeconds * 1000;
+		// A failed check only means asking again: an error here would fail the
+		// import for good.
+		const place = await readImportPlace(videoId, queuedAt).catch(() => null);
+		if (place && !place.queued) return false;
+		if (place && place.ahead < IMPORT_TRANSCRIPTION_LIMIT) return true;
+		waitSeconds = importTranscriptionWaitSeconds(place?.ahead ?? null);
+	}
+	return true;
+}
+
+async function readImportPlace(
+	videoId: string,
+	queuedAt: string,
+): Promise<{ queued: boolean; ahead: number }> {
+	"use step";
+
+	const [video] = await db()
+		.select({
+			orgId: videos.orgId,
+			metadata: videos.metadata,
+			transcriptionStatus: videos.transcriptionStatus,
+		})
+		.from(videos)
+		.where(eq(videos.id, videoId as Video.VideoId));
+	// A retry can queue the video again while this run is still asleep.
+	const latestQueuedAt = video?.metadata?.transcriptionQueuedAt ?? queuedAt;
+	if (
+		video?.transcriptionStatus !== "PROCESSING" ||
+		latestQueuedAt !== queuedAt
+	) {
+		return { queued: false, ahead: 0 };
+	}
+
+	const otherQueuedAt = sql<string>`JSON_UNQUOTE(JSON_EXTRACT(${videos.metadata}, '$.transcriptionQueuedAt'))`;
+	const [row] = await db()
+		.select({ ahead: count() })
+		.from(videos)
+		.where(
+			and(
+				eq(videos.isScreenshot, false),
+				eq(videos.transcriptionStatus, "PROCESSING"),
+				eq(videos.orgId, video.orgId),
+				gte(
+					otherQueuedAt,
+					new Date(Date.now() - IMPORT_TRANSCRIPTION_MAX_WAIT_MS).toISOString(),
+				),
+				or(
+					lt(otherQueuedAt, queuedAt),
+					and(
+						eq(otherQueuedAt, queuedAt),
+						lt(videos.id, videoId as Video.VideoId),
+					),
+				),
+			),
+		);
+	return { queued: true, ahead: row?.ahead ?? 0 };
+}
+
+async function readOwnerAccess(
+	userId: string,
+): Promise<{ suspended: boolean; aiGenerationEnabled: boolean }> {
+	"use step";
+
+	const ownerId = userId as User.UserId;
+	const [suspended, [owner]] = await Promise.all([
+		isMediaProcessingSuspended(ownerId),
+		db()
+			.select({
+				stripeSubscriptionStatus: users.stripeSubscriptionStatus,
+				thirdPartyStripeSubscriptionId: users.thirdPartyStripeSubscriptionId,
+			})
+			.from(users)
+			.where(eq(users.id, ownerId)),
+	]);
+	return {
+		suspended,
+		aiGenerationEnabled: isAiGenerationEnabledForUser(owner),
+	};
+}
+
 async function validateVideo(videoId: string): Promise<VideoData> {
 	"use step";
 
@@ -492,7 +627,7 @@ async function markError(videoId: string): Promise<void> {
 	await clearLiveTranscriptFlag(videoId);
 }
 
-async function deferEarlyTranscription(videoId: string): Promise<void> {
+async function releaseTranscription(videoId: string): Promise<void> {
 	"use step";
 
 	await db()
@@ -847,6 +982,29 @@ async function selectTranscriptionBackend(): Promise<
 	return isWhisperConfigured() ? "whisper" : "assemblyai";
 }
 
+/**
+ * The organization's correction rules, then a proofreading pass for misheard
+ * names and terms (see transcript-word-fixes). The edit transcript only
+ * feeds the editor's timing, so it skips the model.
+ */
+async function cleanTranscriptWords(
+	words: WhisperWord[],
+	video: typeof videos.$inferSelect,
+	purpose: TranscribePurpose,
+): Promise<WhisperWord[]> {
+	const corrected = applyCorrections(words, await correctionRules(video.orgId));
+	if (purpose !== "transcript") return corrected;
+	const started = Date.now();
+	const result = await fixMisheardWords(corrected, {
+		title: video.name,
+		glossary: await organizationGlossary(video.orgId),
+	});
+	console.log(
+		`[transcribe] ${video.id}: ${result.fixes} misheard word fix(es) in ${Math.round((Date.now() - started) / 1000)}s`,
+	);
+	return result.words;
+}
+
 async function transcribeWithAwsTranscribe(
 	userId: string,
 	videoId: string,
@@ -862,10 +1020,28 @@ async function transcribeWithAwsTranscribe(
 		decodeStorageVideo(video),
 	).pipe(runWorkflowPromise);
 	const outputKey = transcribeOutputKey(userId, videoId, purpose);
+	const inputKey = `${userId}/${videoId}/${audioFilename}`;
+	const chunkKeys: string[] = [];
+	let localAudio: Promise<string> | undefined;
+	const downloadAudio = () => {
+		localAudio ??= (async () => {
+			const url = await bucket
+				.getInternalSignedObjectUrl(inputKey)
+				.pipe(runWorkflowPromise);
+			const response = await fetchStorageUrl(url);
+			if (!response.ok) {
+				throw new Error(`Audio download failed: ${response.status}`);
+			}
+			const path = join(tmpdir(), `transcribe-${randomUUID()}.mp3`);
+			await fs.writeFile(path, Buffer.from(await response.arrayBuffer()));
+			return path;
+		})();
+		return localAudio;
+	};
 
 	const result = await runTranscribeJob({
 		bucket: serverEnv().CAP_AWS_BUCKET,
-		inputKey: `${userId}/${videoId}/${audioFilename}`,
+		inputKey,
 		outputKey,
 		jobName: transcribeJobName(videoId, purpose),
 		language,
@@ -875,12 +1051,57 @@ async function transcribeWithAwsTranscribe(
 			return Option.isSome(object) ? object.value : null;
 		},
 		maxWaitMs: Math.max(60 * 60 * 1000, 2 * videoDurationMs),
+		sync: {
+			// Unknown durations go as one request; past an hour that fails over to
+			// a batch job.
+			durationSeconds: Math.max(0, videoDurationMs / 1000),
+			chunkKey: async (chunk, index) => {
+				const key = `${userId}/${videoId}/transcribe-chunk-${purpose}-${index}.mp3`;
+				const audio = await cutMp3(
+					await downloadAudio(),
+					chunk.startSeconds,
+					chunk.durationSeconds,
+				);
+				await bucket
+					.putObject(key, audio, { contentType: "audio/mpeg" })
+					.pipe(runWorkflowPromise);
+				chunkKeys.push(key);
+				return key;
+			},
+			samplesKey: async (samples) => {
+				const key = `${userId}/${videoId}/transcribe-samples-${purpose}.wav`;
+				const audio = await mp3StretchesToWav(
+					await downloadAudio(),
+					samples,
+					SAMPLE_GAP_SECONDS,
+				);
+				await bucket
+					.putObject(key, audio, { contentType: "audio/wav" })
+					.pipe(runWorkflowPromise);
+				chunkKeys.push(key);
+				return key;
+			},
+			writeOutput: (output) =>
+				bucket
+					.putObject(outputKey, output, { contentType: "application/json" })
+					.pipe(runWorkflowPromise),
+			cleanup: async () => {
+				for (const key of chunkKeys) {
+					await bucket.deleteObject(key).pipe(runWorkflowPromise);
+				}
+				const path = await localAudio?.catch(() => null);
+				if (path) await fs.rm(path, { force: true });
+			},
+		},
 	});
 
 	const durationMs =
 		videoDurationMs > 0 ? videoDurationMs : result.durationSeconds * 1000;
 	const editTranscript = createEditTranscript(
-		whisperResultToEditResult(result),
+		whisperResultToEditResult({
+			...result,
+			words: await cleanTranscriptWords(result.words, video, purpose),
+		}),
 		durationMs,
 	);
 
@@ -962,7 +1183,10 @@ async function transcribeWithWhisper(
 	const durationMs =
 		videoDurationMs > 0 ? videoDurationMs : result.durationSeconds * 1000;
 	const editTranscript = createEditTranscript(
-		whisperResultToEditResult(result),
+		whisperResultToEditResult({
+			...result,
+			words: await cleanTranscriptWords(result.words, video, "transcript"),
+		}),
 		durationMs,
 	);
 

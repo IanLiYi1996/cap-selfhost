@@ -290,6 +290,8 @@ describe("Compute", () => {
 				"transcription-job/cap-*",
 			);
 		}
+
+		expect(grants("transcribe:TranscribeAudio")).toHaveLength(1);
 	});
 
 	it("cap-web 放行 Chrome 商店版插件登录（CAP_CHROME_EXTENSION_ID）", () => {

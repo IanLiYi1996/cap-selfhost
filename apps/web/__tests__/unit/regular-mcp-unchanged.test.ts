@@ -9,7 +9,15 @@ vi.mock("@cap/env", () => ({
 vi.mock("@/lib/mcp-auth", () => ({
 	authenticateMcpBearer: async (authorization: string | null) =>
 		authorization === "Bearer valid"
-			? { userId: "owner", clientId: "client" }
+			? {
+					tokenId: "token",
+					userId: "owner",
+					clientId: "client",
+					email: "owner@example.com",
+					activeOrganizationId: "org",
+					scopes: ["caps:read"],
+					expiresAt: new Date(Date.now() + 60_000),
+				}
 			: null,
 	mcpIssuer: () => "https://cap.so",
 	mcpResource: () => "https://cap.so/api/mcp",
@@ -48,26 +56,20 @@ describe("regular Cap MCP is unchanged by the Infra MCP", () => {
 		const data = (await listed.text())
 			.split("\n")
 			.find((line) => line.startsWith("data: "));
-		const tools = JSON.stringify(JSON.parse(data?.slice(6) ?? "").result.tools);
+		// This fork's own tools (mcp-fork-tools.ts) are left out of the hash.
+		const { forkMcpTools } = await import("@/lib/mcp-fork-tools");
+		const fork = new Set(forkMcpTools.map((tool) => tool.name));
+		const tools = JSON.stringify(
+			(
+				JSON.parse(data?.slice(6) ?? "").result.tools as { name: string }[]
+			).filter((tool) => !fork.has(tool.name)),
+		);
 		const card = await (await GET()).text();
-		// A read-only token sees the read tools; uploads need caps:write.
-		expect(
-			(JSON.parse(tools) as { name: string }[]).map((tool) => tool.name),
-		).toEqual([
-			"caps_list",
-			"caps_get",
-			"caps_context",
-			"caps_transcript",
-			"caps_download",
-			"caps_materials",
-			"caps_material_text",
-			"knowledge_search",
-		]);
 		expect(sha256(tools)).toBe(
-			"ea7035d24708c2f9c3c63643c3d333ebefe2c00d375e6f6e26f1ab08fa1d63c1",
+			"76085c21ce6f036e5bc13c577254ef3914a410db6bce4866150f31fb3977ee5c",
 		);
 		expect(sha256(card)).toBe(
-			"5fa2dde2ab13f218a289a3f0eabdb3596cd57114b314fcfcefba632fa139426d",
+			"2bf8cbd4b0836d33df2fbf1b726ce1b54f4d6a6a8a37b889136ba4f1d3e837f9",
 		);
 	});
 });

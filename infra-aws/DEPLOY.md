@@ -155,7 +155,7 @@ git pull
 | web 镜像构建突然报 postcss / `__turbopack_context__` 错误 | 构建缓存损坏:`docker builder prune -af` 后重跑 |
 | 登录后提示邮箱未验证 | 用户缺少 `email_verified=true`,用 `admin-update-user-attributes` 补上 |
 | 转写一直不出 | 看 cap-web 日志里的 `[transcribe]` / `[aws-transcribe]`;在分享页点 Retry Transcription |
-| 账号开启 VPC Block Public Access 后整站 5xx | CloudFront VPC origin 被 BPA 挡住。`deploy.sh` 检测到 BPA 开启时会给 ALB 所在的子网建双向排除(直接用 `cdk deploy` 要加 `-c bpaExclusions=true`);`block-bidirectional` 模式还会挡住 NAT 出公网,需要改用 `block-ingress`;确认 `aws ec2 describe-vpc-block-public-access-exclusions --max-results 10` 里两个排除都是 `create-complete`;排除由栈管理,不要再手动给这些子网建 |
+| 账号开启 VPC Block Public Access 后整站 5xx | CloudFront VPC origin 被 BPA 挡住。`deploy.sh` 检测到 BPA 开启时会给 ALB 所在的子网建双向排除(这些子网已被栈外的排除覆盖时不再重复建)(直接用 `cdk deploy` 要加 `-c bpaExclusions=true`);`block-bidirectional` 模式还会挡住 NAT 出公网,需要改用 `block-ingress`;确认 `aws ec2 describe-vpc-block-public-access-exclusions --max-results 10` 里两个排除都是 `create-complete`;排除由栈管理,不要再手动给这些子网建 |
 | 录制一直显示 Processing failed | 自动重试用完后由 EventBridge 每 15 分钟调一次恢复接口;看规则 `CapStack-RecoveryCron*` 的 `FailedInvocations` 和 cap-web 日志的 `[desktop-segments-recovery]` |
 | Chrome 插件提示 Could not reach Cap (400) | 插件 ID 不是商店版。自己打包的插件要把 `CAP_CHROME_EXTENSION_ID` 改成它的 ID |
 

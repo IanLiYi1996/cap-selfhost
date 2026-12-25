@@ -7,6 +7,8 @@ import { eq } from "drizzle-orm";
 import { Option } from "effect";
 import { FatalError, sleep } from "workflow";
 import { isAiGenerationEnabledForUser } from "@/lib/ai-generation-entitlement";
+import { wrapAudioFile } from "@/lib/audio-only-upload";
+import { isAudioUploadKey, wrappedAudioKey } from "@/lib/audio-upload-types";
 import {
 	FREE_PLAN_DURATION_WEBHOOK_PARAM,
 	freePlanDurationExceededMessage,
@@ -24,6 +26,7 @@ import {
 	progressiveArm,
 	progressivePrefetchKeys,
 } from "@/lib/progressive-processing";
+import { fetchStorageUrl } from "@/lib/storage-fetch";
 import { transcribeVideo } from "@/lib/transcribe";
 import { decodeStorageVideo } from "@/lib/video-storage";
 import { isTranscriptionConfigured } from "@/lib/whisper";
@@ -70,6 +73,13 @@ export async function processVideoWorkflow(
 
 	try {
 		await validateProcessingRequest(videoId, rawFileKey);
+		const { sourceKey, audioKeys } = await wrapAudioOnlyUpload(
+			videoId,
+			rawFileKey,
+		);
+		// A prefetched transcode of the audio file is of the wrong input.
+		const mediaPrefetchToken =
+			sourceKey === rawFileKey ? prefetchToken : undefined;
 
 		let metadata: ProcessedVideoMetadata;
 		for (let processingAttempt = 0; ; processingAttempt++) {
@@ -79,9 +89,9 @@ export async function processVideoWorkflow(
 					await processVideoOnMediaServer(
 						videoId,
 						userId,
-						rawFileKey,
+						sourceKey,
 						bucketId,
-						prefetchToken,
+						mediaPrefetchToken,
 					);
 					break;
 				} catch (error) {
@@ -109,8 +119,11 @@ export async function processVideoWorkflow(
 		await saveMetadataAndComplete(videoId, metadata);
 
 		const outputKey = `${userId}/${videoId}/result.mp4`;
-		if (rawFileKey !== outputKey) {
-			await cleanupRawUpload(videoId, rawFileKey);
+		if (sourceKey !== outputKey) {
+			await cleanupRawUpload(videoId, sourceKey);
+		}
+		for (const key of audioKeys) {
+			await cleanupRawUpload(videoId, key);
 		}
 
 		await queueProcessedVideoTranscription(videoId);
@@ -171,6 +184,65 @@ async function validateProcessingRequest(
 	if (upload.phase !== "processing") {
 		throw new FatalError("Upload is not ready for processing");
 	}
+}
+
+/**
+ * An audio upload is turned into an MP4 over a black picture next to it, and
+ * the upload then points at that. Video uploads pass through untouched, and
+ * their bytes are never read here.
+ */
+async function wrapAudioOnlyUpload(
+	videoId: string,
+	rawFileKey: string,
+): Promise<{ sourceKey: string; audioKeys: string[] }> {
+	"use step";
+
+	if (!isAudioUploadKey(rawFileKey)) {
+		return { sourceKey: rawFileKey, audioKeys: [] };
+	}
+	const wrappedKey = wrappedAudioKey(rawFileKey);
+
+	const [video] = await db()
+		.select()
+		.from(videos)
+		.where(eq(videos.id, Video.VideoId.make(videoId)));
+	if (!video) throw new FatalError("Video does not exist");
+	const [bucket] = await Storage.getAccessForVideo(
+		decodeStorageVideo(video),
+	).pipe(runWorkflowPromise);
+
+	const download = async (key: string) => {
+		const url = await bucket
+			.getInternalSignedObjectUrl(key)
+			.pipe(runWorkflowPromise);
+		const response = await fetchStorageUrl(url);
+		if (!response.ok) {
+			throw new Error(`Audio download failed: ${response.status}`);
+		}
+		return new Uint8Array(await response.arrayBuffer());
+	};
+	const mixKey = video.metadata?.audioMixKey;
+	const wrapped = await wrapAudioFile(
+		await download(rawFileKey),
+		mixKey ? await download(mixKey) : undefined,
+	);
+	await bucket
+		.putObject(wrappedKey, wrapped, { contentType: "video/mp4" })
+		.pipe(runWorkflowPromise);
+
+	await db()
+		.update(videoUploads)
+		.set({ rawFileKey: wrappedKey })
+		.where(eq(videoUploads.videoId, Video.VideoId.make(videoId)));
+	await db()
+		.update(videos)
+		.set({ metadata: { ...video.metadata, audioOnly: true } })
+		.where(eq(videos.id, Video.VideoId.make(videoId)));
+	console.log(`[process-video] Wrapped audio-only upload for ${videoId}`);
+	return {
+		sourceKey: wrappedKey,
+		audioKeys: mixKey ? [rawFileKey, mixKey] : [rawFileKey],
+	};
 }
 
 const MEDIA_SERVER_START_MAX_ATTEMPTS = 2;
