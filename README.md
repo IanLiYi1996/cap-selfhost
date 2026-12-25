@@ -75,8 +75,8 @@ git clone https://github.com/IanLiYi1996/cap-selfhost.git && cd cap-selfhost
 官方桌面端可以直接连自建服务器(设置里改服务器地址),但**会议录音不会进 Cap 库**。
 自建版在官方 0.7.1 的基础上加了这一项,并关掉了自动更新(否则官方版本会把它覆盖)。
 
-**下载**:[Releases 页](https://github.com/IanLiYi1996/cap-selfhost/releases/tag/desktop-v0.7.1-selfhost.1)里的
-`Cap-selfhost-0.7.1-arm64.dmg`,只支持 Apple 芯片(M 系列)的 Mac。
+**下载**:[最新版 Cap-selfhost-arm64.dmg](https://github.com/IanLiYi1996/cap-selfhost/releases/latest/download/Cap-selfhost-arm64.dmg)
+(历次构建见 [Releases 页](https://github.com/IanLiYi1996/cap-selfhost/releases)),只支持 Apple 芯片(M 系列)的 Mac。
 
 **安装**
 
@@ -100,7 +100,8 @@ git clone https://github.com/IanLiYi1996/cap-selfhost.git && cd cap-selfhost
 
 - 每装一个新构建,第 3、4 步都要再做一遍(临时签名每次都不同)。
 - 想更新:在 Actions 里运行 **macOS desktop (self-hosted build)**(`.github/workflows/desktop-macos-selfhost.yml`,
-  在 `feat/macos-selfhost-build` 分支上),有缓存约 25 分钟,产物在运行页面的 Artifacts 里。
+  在 `feat/macos-selfhost-build` 分支上,往这个分支推送也会触发),有缓存约 25 分钟。
+  构建成功后自动发布成最新的 Release,上面的下载链接随之指向新版本。
 - 想回到官方版:从官网重新下载安装即可(会议录音就不会自动上传了)。
 - 没有自建版时,也可以把会议笔记文件夹里的 `you.ogg`、`others.ogg` 一起拖到网页的
   Dashboard → Import → File,会合成一个 Cap。
