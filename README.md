@@ -99,12 +99,28 @@ git clone https://github.com/IanLiYi1996/cap-selfhost.git && cd cap-selfhost
 **注意**
 
 - 每装一个新构建,第 3、4 步都要再做一遍(临时签名每次都不同)。
-- 想更新:在 Actions 里运行 **macOS desktop (self-hosted build)**(`.github/workflows/desktop-macos-selfhost.yml`,
-  在 `feat/macos-selfhost-build` 分支上,往这个分支推送也会触发),有缓存约 25 分钟。
-  构建成功后自动发布成最新的 Release,上面的下载链接随之指向新版本。
+- 想更新:在 Actions 里对 `main` 运行 **Desktop (self-hosted build)**(`.github/workflows/desktop-macos-selfhost.yml`),
+  Mac 和 Windows 一起构建,有缓存约 25–40 分钟。构建成功后自动发布成最新的 Release,上面的下载链接随之指向新版本。
 - 想回到官方版:从官网重新下载安装即可(会议录音就不会自动上传了)。
 - 没有自建版时,也可以把会议笔记文件夹里的 `you.ogg`、`others.ogg` 一起拖到网页的
   Dashboard → Import → File,会合成一个 Cap。
+
+## Windows 桌面端(自建版)
+
+和 Mac 自建版相同的改动(会议录音进 Cap 库、不自动更新),x64 的 Windows 10/11。
+
+**下载**:[最新版 Cap-selfhost-x64-setup.exe](https://github.com/IanLiYi1996/cap-selfhost/releases/latest/download/Cap-selfhost-x64-setup.exe)
+
+**安装**
+
+1. 退出官方 Cap(任务栏托盘图标 → 退出)。
+2. 运行安装程序。没有代码签名,SmartScreen 会提示“Windows 已保护你的电脑”:点**更多信息 → 仍要运行**。
+   安装位置和官方版相同,会直接覆盖它,设置、会议笔记和服务器地址保留。
+3. 打开 Cap,设置里确认服务器地址是你的站点,登录;Windows 第一次录音时会问麦克风权限,
+   也可以在“设置 → 隐私和安全性 → 麦克风”里允许。
+4. 会议笔记设置里打开**保留音频**,会议结束后录音会作为纯音频 Cap 出现在库里。
+
+更新和回到官方版的方式同 Mac。
 
 ## 费用
 

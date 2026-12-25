@@ -1,60 +1,56 @@
-name: macOS desktop (self-hosted build)
+name: Desktop (self-hosted build)
 
-# Builds the GPUI desktop app for Apple silicon with this fork's changes
-# (meeting audio uploaded to the Cap library) on a GitHub-hosted runner.
-# The app is ad-hoc signed, not notarized: after installing it, run
-#   xattr -dr com.apple.quarantine "/Applications/Cap.app"
-# once. Built with CAP_SELFHOST_BUILD, so it never installs an official
-# update over itself.
+# Builds the GPUI desktop app for Apple silicon Macs and x64 Windows with
+# this fork's changes (meeting audio uploaded to the Cap library) on
+# GitHub-hosted runners, and publishes both as the latest release.
+# Neither is signed by a vendor certificate: the Mac app is ad-hoc signed,
+# the Windows installer unsigned. Built with CAP_SELFHOST_BUILD, so the app
+# never installs an official update over itself. Install steps: README,
+# "Mac 桌面端(自建版)" and "Windows 桌面端(自建版)".
 
 on:
-  push:
-    branches: [feat/macos-selfhost-build]
   workflow_dispatch:
     inputs:
       version:
-        description: "Version stamped into the app (keep it at or above the official one you replace)"
+        description: "Version stamped into the app"
         required: true
         default: "0.7.1"
 
 env:
   VERSION: ${{ inputs.version || '0.7.1' }}
+  CAP_SELFHOST_BUILD: "1"
+  # The release profiles favour the last few percent of speed (one codegen
+  # unit, LTO); on GitHub's standard runners that takes hours.
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+  CARGO_PROFILE_RELEASE_LTO: "off"
+  CARGO_PROFILE_RELEASE_DEBUG: "0"
+  CARGO_PROFILE_RELEASE_STRIP: symbols
+  # The updater archive is signed with the official update key, and these
+  # builds never update themselves.
+  NO_UPDATER: '{"bundle":{"createUpdaterArtifacts":false}}'
 
 concurrency:
-  group: desktop-macos-selfhost
+  group: desktop-selfhost
   cancel-in-progress: false
 
-# Writing contents is for publishing the release at the end.
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  build:
+  macos:
     runs-on: macos-26
     timeout-minutes: 300
     env:
       TARGET: aarch64-apple-darwin
-      CAP_SELFHOST_BUILD: "1"
       CAP_BUNDLE: apps/desktop-gpui/target/aarch64-apple-darwin/release/bundle
-      # The release profiles favour the last few percent of speed
-      # (one codegen unit, LTO); on a 3-core runner that takes hours.
-      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
-      CARGO_PROFILE_RELEASE_LTO: "off"
-      CARGO_PROFILE_RELEASE_DEBUG: "0"
-      CARGO_PROFILE_RELEASE_STRIP: symbols
     steps:
       - uses: actions/checkout@v4
-
-      - name: Rust 1.88 (root workspace)
-        uses: dtolnay/rust-toolchain@1.88.0
+      - uses: dtolnay/rust-toolchain@1.88.0
         with:
           targets: aarch64-apple-darwin
-
-      - name: Rust 1.95 (GPUI app)
-        uses: dtolnay/rust-toolchain@1.95.0
+      - uses: dtolnay/rust-toolchain@1.95.0
         with:
           targets: aarch64-apple-darwin
-
       - uses: ./.github/actions/setup-rust-cache
         with:
           target: aarch64-apple-darwin
@@ -64,40 +60,19 @@ jobs:
           workspaces: |
             . -> target
             apps/desktop-gpui -> target
-
       - name: Stamp version
-        env:
-          BUILD_VERSION: ${{ env.VERSION }}
-        run: |
-          node -e '
-            const fs = require("fs");
-            const path = "apps/desktop-gpui/Cargo.toml";
-            const toml = fs.readFileSync(path, "utf8");
-            if (!/^version = ".*"$/m.test(toml)) process.exit(1);
-            fs.writeFileSync(path, toml.replace(/^version = ".*"$/m, `version = "${process.env.BUILD_VERSION}"`));
-          '
-          node scripts/sync-desktop-versions.mjs
-
+        run: node .github/scripts/stamp-desktop-version.mjs "$VERSION"
       - uses: ./.github/actions/setup-js
-
       - name: Setup (FFmpeg, native dependencies)
         run: node scripts/setup.js
         env:
           RUST_TARGET_TRIPLE: aarch64-apple-darwin
-
       - name: Prepare GPUI dependency
         run: ./scripts/prepare-gpui-dependency.sh
-
       - name: Build sidecar binaries
         run: ./scripts/build-desktop-binaries.sh "$TARGET"
-
       - name: Build and bundle the app
-        # No updater archive: it is signed with the official update key,
-        # and this build never updates itself.
-        run: |
-          node scripts/bundle-gpui.mjs "$TARGET" --bundles app \
-            --config '{"bundle":{"createUpdaterArtifacts":false}}'
-
+        run: node scripts/bundle-gpui.mjs "$TARGET" --bundles app --config "$NO_UPDATER"
       - name: Ad-hoc sign and package
         run: |
           set -euo pipefail
@@ -107,47 +82,126 @@ jobs:
             --entitlements apps/desktop-gpui/packaging/macos/Entitlements.plist \
             "$app"
           codesign --verify --deep --strict "$app"
-          mkdir -p "$RUNNER_TEMP/dmg"
+          mkdir -p "$RUNNER_TEMP/dmg" "$RUNNER_TEMP/out"
           cp -R "$app" "$RUNNER_TEMP/dmg/"
           ln -s /Applications "$RUNNER_TEMP/dmg/Applications"
           hdiutil create -volname "Cap (self-hosted)" -srcfolder "$RUNNER_TEMP/dmg" \
-            -ov -format UDZO "$RUNNER_TEMP/Cap-selfhost-${{ env.VERSION }}-arm64.dmg"
-
+            -ov -format UDZO "$RUNNER_TEMP/out/Cap-selfhost-$VERSION-arm64.dmg"
       - uses: actions/upload-artifact@v4
         with:
-          name: Cap-selfhost-${{ env.VERSION }}-arm64
-          path: ${{ runner.temp }}/Cap-selfhost-${{ env.VERSION }}-arm64.dmg
+          name: macos
+          path: ${{ runner.temp }}/out/*.dmg
           retention-days: 14
           if-no-files-found: error
 
-      # Every build becomes the latest release. The DMG is attached twice:
-      # under its versioned name, and as Cap-selfhost-arm64.dmg, which
-      # releases/latest/download/Cap-selfhost-arm64.dmg (linked from the
-      # README) always resolves to.
-      - name: Publish release
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 300
+    env:
+      TARGET: x86_64-pc-windows-msvc
+      CAP_BUNDLE: apps/desktop-gpui/target/x86_64-pc-windows-msvc/release/bundle
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.88.0
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: dtolnay/rust-toolchain@1.95.0
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: ./.github/actions/setup-rust-cache
+        with:
+          target: x86_64-pc-windows-msvc
+          prefix-key: v1-rust-selfhost-release
+          save-cache: "true"
+          cache-on-failure: "true"
+          workspaces: |
+            . -> target
+            apps/desktop-gpui -> target
+      # Linking the desktop app has run out of commit on 16 GB Windows
+      # runners (upstream's release workflow does the same).
+      - name: Increase pagefile size
+        uses: al-cheb/configure-pagefile-action@a3b6ebd6b634da88790d9c58d4b37a7f4a7b8708 # v1.4
+        with:
+          minimum-size: 16GB
+          maximum-size: 24GB
+          disk-root: "D:"
+      - name: Stamp version
+        run: node .github/scripts/stamp-desktop-version.mjs "$VERSION"
+      - uses: ./.github/actions/setup-js
+      - name: Setup (FFmpeg, native dependencies)
+        run: node scripts/setup.js
         env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: desktop-v${{ env.VERSION }}-selfhost.${{ github.run_number }}
+          RUST_TARGET_TRIPLE: x86_64-pc-windows-msvc
+      - name: Prepare GPUI dependency
+        run: ./scripts/prepare-gpui-dependency.sh
+      - name: Build sidecar binaries
+        run: ./scripts/build-desktop-binaries.sh "$TARGET"
+      - name: Build and bundle the installer
+        run: node scripts/bundle-gpui.mjs "$TARGET" --bundles nsis --config "$NO_UPDATER"
+        env:
+          CI: false
+      - name: Collect the installer
         run: |
           set -euo pipefail
-          versioned="$RUNNER_TEMP/Cap-selfhost-$VERSION-arm64.dmg"
-          latest="$RUNNER_TEMP/Cap-selfhost-arm64.dmg"
-          cp "$versioned" "$latest"
+          shopt -s nullglob
+          installers=("$CAP_BUNDLE"/nsis/*.exe)
+          test "${#installers[@]}" -eq 1
+          mkdir -p "$RUNNER_TEMP/out"
+          cp "${installers[0]}" "$RUNNER_TEMP/out/Cap-selfhost-$VERSION-x64-setup.exe"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: ${{ runner.temp }}/out/*.exe
+          retention-days: 14
+          if-no-files-found: error
+
+  # Publishes whatever built: one platform failing does not hold back the
+  # other. Each file is attached twice, under its versioned name and under
+  # a fixed one that releases/latest/download/<name> (linked from the
+  # README) always resolves to.
+  release:
+    needs: [macos, windows]
+    if: ${{ always() && (needs.macos.result == 'success' || needs.windows.result == 'success') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: desktop-v${{ inputs.version || '0.7.1' }}-selfhost.${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: ${{ runner.temp }}/artifacts
+      - name: Publish release
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          out="$RUNNER_TEMP/release"
+          mkdir -p "$out"
+          for file in "$RUNNER_TEMP"/artifacts/*/*; do cp "$file" "$out/"; done
+          for file in "$out"/Cap-selfhost-*-arm64.dmg; do cp "$file" "$out/Cap-selfhost-arm64.dmg"; done
+          for file in "$out"/Cap-selfhost-*-x64-setup.exe; do cp "$file" "$out/Cap-selfhost-x64-setup.exe"; done
+          platforms=""
+          [[ "${{ needs.macos.result }}" == success ]] && platforms+="- macOS(Apple 芯片):\`Cap-selfhost-arm64.dmg\`"$'\n'
+          [[ "${{ needs.windows.result }}" == success ]] && platforms+="- Windows(x64):\`Cap-selfhost-x64-setup.exe\`"$'\n'
           {
-            echo "Cap 桌面端自建版 $VERSION(Apple 芯片),构建自 \`${GITHUB_SHA::7}\`。"
+            echo "Cap 桌面端自建版 $VERSION,构建自 \`${GITHUB_SHA::7}\`。"
             echo
-            echo "本次提交:$(git log -1 --format=%s)"
-            echo
+            echo "$platforms"
             echo "- 会议录音自动进 Cap 库(会议笔记开着“保留音频”时)"
             echo "- 不自动更新,官方版本不会覆盖它"
             echo
-            echo "临时签名,没有苹果开发者签名。安装、重置授权的步骤见 [README 的“Mac 桌面端”一节]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY#mac-桌面端自建版)。"
+            echo "没有厂商签名。安装步骤见 [README]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY#mac-桌面端自建版)。"
             echo
             echo "构建:$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           } > "$RUNNER_TEMP/notes.md"
-          gh release create "$TAG" "$versioned" "$latest" \
+          gh release create "$TAG" "$out"/* \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
-            --title "Cap 桌面端自建版 $VERSION (Apple 芯片) #${{ github.run_number }}" \
+            --title "Cap 桌面端自建版 $VERSION #${{ github.run_number }}" \
             --notes-file "$RUNNER_TEMP/notes.md" \
             --latest
