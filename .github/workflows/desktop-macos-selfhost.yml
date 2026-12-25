@@ -1,0 +1,116 @@
+name: macOS desktop (self-hosted build)
+
+# Builds the GPUI desktop app for Apple silicon with this fork's changes
+# (meeting audio uploaded to the Cap library) on a GitHub-hosted runner.
+# The app is ad-hoc signed, not notarized: after installing it, run
+#   xattr -dr com.apple.quarantine "/Applications/Cap.app"
+# once. Built with CAP_SELFHOST_BUILD, so it never installs an official
+# update over itself.
+
+on:
+  push:
+    branches: [feat/macos-selfhost-build]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version stamped into the app (keep it at or above the official one you replace)"
+        required: true
+        default: "0.7.1"
+
+env:
+  VERSION: ${{ inputs.version || '0.7.1' }}
+
+concurrency:
+  group: desktop-macos-selfhost
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 300
+    env:
+      TARGET: aarch64-apple-darwin
+      CAP_SELFHOST_BUILD: "1"
+      CAP_BUNDLE: apps/desktop-gpui/target/aarch64-apple-darwin/release/bundle
+      # The release profiles favour the last few percent of speed
+      # (one codegen unit, LTO); on a 3-core runner that takes hours.
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      CARGO_PROFILE_RELEASE_DEBUG: "0"
+      CARGO_PROFILE_RELEASE_STRIP: symbols
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust 1.88 (root workspace)
+        uses: dtolnay/rust-toolchain@1.88.0
+        with:
+          targets: aarch64-apple-darwin
+
+      - name: Rust 1.95 (GPUI app)
+        uses: dtolnay/rust-toolchain@1.95.0
+        with:
+          targets: aarch64-apple-darwin
+
+      - uses: ./.github/actions/setup-rust-cache
+        with:
+          target: aarch64-apple-darwin
+          prefix-key: v1-rust-selfhost-release
+          save-cache: "true"
+          cache-on-failure: "true"
+          workspaces: |
+            . -> target
+            apps/desktop-gpui -> target
+
+      - name: Stamp version
+        env:
+          BUILD_VERSION: ${{ env.VERSION }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const path = "apps/desktop-gpui/Cargo.toml";
+            const toml = fs.readFileSync(path, "utf8");
+            if (!/^version = ".*"$/m.test(toml)) process.exit(1);
+            fs.writeFileSync(path, toml.replace(/^version = ".*"$/m, `version = "${process.env.BUILD_VERSION}"`));
+          '
+          node scripts/sync-desktop-versions.mjs
+
+      - uses: ./.github/actions/setup-js
+
+      - name: Setup (FFmpeg, native dependencies)
+        run: node scripts/setup.js
+        env:
+          RUST_TARGET_TRIPLE: aarch64-apple-darwin
+
+      - name: Prepare GPUI dependency
+        run: ./scripts/prepare-gpui-dependency.sh
+
+      - name: Build sidecar binaries
+        run: ./scripts/build-desktop-binaries.sh "$TARGET"
+
+      - name: Build and bundle the app
+        run: node scripts/bundle-gpui.mjs "$TARGET" --bundles app
+
+      - name: Ad-hoc sign and package
+        run: |
+          set -euo pipefail
+          app="$CAP_BUNDLE/macos/Cap.app"
+          test -d "$app"
+          codesign --force --deep --sign - \
+            --entitlements apps/desktop-gpui/packaging/macos/Entitlements.plist \
+            "$app"
+          codesign --verify --deep --strict "$app"
+          mkdir -p "$RUNNER_TEMP/dmg"
+          cp -R "$app" "$RUNNER_TEMP/dmg/"
+          ln -s /Applications "$RUNNER_TEMP/dmg/Applications"
+          hdiutil create -volname "Cap (self-hosted)" -srcfolder "$RUNNER_TEMP/dmg" \
+            -ov -format UDZO "$RUNNER_TEMP/Cap-selfhost-${{ env.VERSION }}-arm64.dmg"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Cap-selfhost-${{ env.VERSION }}-arm64
+          path: ${{ runner.temp }}/Cap-selfhost-${{ env.VERSION }}-arm64.dmg
+          retention-days: 14
+          if-no-files-found: error

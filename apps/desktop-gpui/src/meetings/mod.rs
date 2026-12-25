@@ -16,6 +16,7 @@ pub mod engine;
 pub mod generate;
 pub mod health;
 mod input_kind;
+pub(crate) mod library_upload;
 mod mic_watch;
 pub(crate) mod persist;
 pub mod speakers;
@@ -5393,6 +5394,7 @@ impl Meetings {
         // it ends by itself once the engine and that pass have let go
         finishing._engine_pump.detach();
         let mut heard_nothing = false;
+        let mut upload_audio = false;
         if let Some(library) = self.library().cloned()
             && let (lock, Ok(mut meta)) = (lock_meta(), library.load(&doc_id))
             && let Some(meeting) = meta.meeting.as_mut()
@@ -5434,6 +5436,15 @@ impl Meetings {
             let resumable = self.session.last_stop_reason() == Some(StopReason::Sleep)
                 && self.session.resume_may_follow();
             let empty = saved.is_ok() && !again && written && false_start(&library, &meta, chars);
+            upload_audio = saved.is_ok()
+                && !finishing.repair
+                && !again
+                && !empty
+                && !meta.is_trashed()
+                && meta
+                    .meeting
+                    .as_ref()
+                    .is_some_and(|m| m.stop_reason != Some(StopReason::Deleted));
             if resumable && empty {
                 self.sleep_kept = Some(doc_id.clone());
             } else if empty {
@@ -5471,6 +5482,9 @@ impl Meetings {
         }
         if written && finishing.repair && !heard_nothing && !finishing.generate_notes {
             self.notes_after_repair(&doc_id, cx);
+        }
+        if written && upload_audio && !heard_nothing {
+            self.upload_to_library(doc_id.clone(), cx);
         }
         self.drop_scratch_when_done(&doc_id, cx);
         // A meeting sleep stopped keeps its indicator for the Resume that
@@ -7257,6 +7271,84 @@ impl Meetings {
             false,
         )
         .is_some()
+    }
+
+    /// Uploads the note's kept audio as a Cap (see library_upload). A note
+    /// recorded into again uploads again only when it gained audio.
+    fn upload_to_library(&mut self, doc_id: String, cx: &mut Context<Self>) {
+        if crate::store::auth_snapshot().token.is_none() {
+            return;
+        }
+        let Some(library) = self.library().cloned() else {
+            return;
+        };
+        let Ok(meta) = library.load(&doc_id) else {
+            return;
+        };
+        let parts = persist::kept_audio_parts(&library, &meta);
+        if parts.is_empty() {
+            return;
+        }
+        let expected_ms = library_upload::timeline_ms(&parts);
+        let previous_ms = meta
+            .meeting
+            .as_ref()
+            .and_then(|m| library_upload::uploaded_ms(&m.extra));
+        if previous_ms.is_some_and(|ms| ms + 1_000 >= expected_ms) {
+            return;
+        }
+        let title = meta.title.clone();
+        cx.spawn(async move |_this, cx| {
+            let file = library_upload::temp_path(&doc_id);
+            let mixed = {
+                let file = file.clone();
+                cx.background_executor()
+                    .spawn(async move { library_upload::mix(&parts, &file) })
+                    .await
+            };
+            let audio_ms = match mixed {
+                Ok(ms) => ms,
+                Err(error) => {
+                    tracing::warn!(doc_id, error, "could not mix the meeting audio for upload");
+                    let _ = std::fs::remove_file(&file);
+                    return;
+                }
+            };
+            let result = {
+                let file = file.clone();
+                gpui_tokio::Tokio::spawn(cx, async move {
+                    library_upload::upload(&file, &title, audio_ms).await
+                })
+                .await
+            };
+            let _ = std::fs::remove_file(&file);
+            match result {
+                Ok(Ok(uploaded)) => {
+                    tracing::info!(doc_id, video_id = %uploaded.video_id, "meeting audio uploaded to the Cap library");
+                    let lock = lock_meta();
+                    if let Ok(mut meta) = library.load(&doc_id)
+                        && let Some(meeting) = meta.meeting.as_mut()
+                    {
+                        meeting.extra.insert(
+                            library_upload::UPLOAD_KEY.into(),
+                            library_upload::upload_record(&uploaded, audio_ms),
+                        );
+                        if let Err(error) = library.save(&meta) {
+                            tracing::warn!(%error, "could not remember the meeting's Cap");
+                        }
+                    }
+                    drop(lock);
+                }
+                Ok(Err(library_upload::UploadError::Unsupported)) => {
+                    tracing::info!(doc_id, "this Cap server does not take meeting audio");
+                }
+                Ok(Err(library_upload::UploadError::Failed(error))) => {
+                    tracing::warn!(doc_id, error, "meeting audio upload failed");
+                }
+                Err(error) => tracing::warn!(doc_id, %error, "meeting audio upload stopped"),
+            }
+        })
+        .detach();
     }
 
     fn start_auto_notes(&mut self, doc_id: String, cx: &mut Context<Self>) {
