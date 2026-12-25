@@ -91,7 +91,11 @@ jobs:
         run: ./scripts/build-desktop-binaries.sh "$TARGET"
 
       - name: Build and bundle the app
-        run: node scripts/bundle-gpui.mjs "$TARGET" --bundles app
+        # No updater archive: it is signed with the official update key,
+        # and this build never updates itself.
+        run: |
+          node scripts/bundle-gpui.mjs "$TARGET" --bundles app \
+            --config '{"bundle":{"createUpdaterArtifacts":false}}'
 
       - name: Ad-hoc sign and package
         run: |
