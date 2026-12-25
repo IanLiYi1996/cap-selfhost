@@ -25,11 +25,7 @@ struct SummarySection: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Summary")
                         .font(.headline)
-                    Text(LocalizedStringKey(summary))
-                        .font(.body)
-                        .foregroundStyle(.secondary)
-                        .textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
+                    SummaryMarkdownView(markdown: summary)
                 }
                 .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -58,6 +54,65 @@ struct SummarySection: View {
                 }
             }
         }
+    }
+}
+
+/// Meeting summaries are Markdown minutes; `Text` alone would show their
+/// headings and lists as raw "##" and "-".
+private struct SummaryMarkdownView: View {
+    let markdown: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(Array(SummaryMarkdown.blocks(markdown).enumerated()), id: \.offset) { _, block in
+                blockView(block)
+            }
+        }
+        .textSelection(.enabled)
+    }
+
+    @ViewBuilder
+    private func blockView(_ block: SummaryBlock) -> some View {
+        switch block {
+        case let .heading(level, text):
+            Text(Self.inline(text))
+                .font(level <= 2 ? .subheadline.weight(.semibold) : .footnote.weight(.semibold))
+                .foregroundStyle(.primary)
+                .padding(.top, level <= 2 ? 6 : 2)
+                .fixedSize(horizontal: false, vertical: true)
+        case let .bullet(depth, text):
+            listItem(marker: depth == 0 ? "•" : "◦", depth: depth, text: text)
+        case let .numbered(number, depth, text):
+            listItem(marker: "\(number).", depth: depth, text: text)
+        case let .paragraph(text):
+            Text(Self.inline(text))
+                .font(.body)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func listItem(marker: String, depth: Int, text: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(marker)
+                .font(.body.monospacedDigit())
+                .foregroundStyle(.tertiary)
+            Text(Self.inline(text))
+                .font(.body)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.leading, CGFloat(depth) * 16)
+    }
+
+    /// Bold, italics, code and links inside a block; the text as it is when
+    /// it does not parse.
+    private static func inline(_ text: String) -> AttributedString {
+        let options = AttributedString.MarkdownParsingOptions(
+            interpretedSyntax: .inlineOnlyPreservingWhitespace,
+            failurePolicy: .returnPartiallyParsedIfPossible
+        )
+        return (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
     }
 }
 
