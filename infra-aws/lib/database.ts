@@ -21,7 +21,7 @@ export class Database extends Construct {
 		});
 
 		const engine = rds.DatabaseClusterEngine.auroraMysql({
-			version: rds.AuroraMysqlEngineVersion.VER_3_08_0,
+			version: rds.AuroraMysqlEngineVersion.VER_3_10_3,
 		});
 
 		const parameterGroup = new rds.ParameterGroup(this, "ClusterParams", {
