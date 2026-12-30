@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 // The unit tests mock serverEnv, so only a source check catches this.
 const WORKFLOWS_DIR = join(__dirname, "../../workflows");
 const ENV_ACCESS =
-	/\b(serverEnv|isWhisperConfigured|isTranscriptionConfigured)\(|process\.env\b/;
+	/\b(serverEnv|isMediaTaskConfigured|isTranscriptionConfigured)\(|process\.env\b/;
 
 function workflowBodies(source: string) {
 	const heads = [
@@ -22,6 +22,19 @@ function workflowBodies(source: string) {
 	});
 }
 
+// Step arguments and results are kept in the workflow's records.
+const KEY_IN_STEP_SIGNATURE = /apiKey|ServiceKey/i;
+
+function stepSignatures(source: string) {
+	const heads = [...source.matchAll(/\n(?:export )?async function (\w+)\(/g)];
+	return heads.flatMap((head, i) => {
+		const start = head.index ?? 0;
+		const body = source.slice(start, heads[i + 1]?.index ?? source.length);
+		const end = body.indexOf('"use step"');
+		return end === -1 ? [] : [{ name: head[1], signature: body.slice(0, end) }];
+	});
+}
+
 describe("workflow bodies", () => {
 	const files = readdirSync(WORKFLOWS_DIR).filter((f) => f.endsWith(".ts"));
 
@@ -33,6 +46,18 @@ describe("workflow bodies", () => {
 		);
 		expect(names).toContain("transcribeVideoWorkflow");
 		expect(names).toContain("backfillEditTranscriptWorkflow");
+	});
+
+	it("never pass a service key into or out of a step", () => {
+		const signatures = files.flatMap((file) =>
+			stepSignatures(readFileSync(join(WORKFLOWS_DIR, file), "utf8")),
+		);
+		expect(signatures.map((step) => step.name)).toContain(
+			"transcribeWithCustomService",
+		);
+		expect(
+			signatures.filter((step) => KEY_IN_STEP_SIGNATURE.test(step.signature)),
+		).toEqual([]);
 	});
 
 	it("never read server env outside a step", () => {

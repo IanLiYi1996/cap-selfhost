@@ -107,6 +107,7 @@ import { acceptsClientEvents, sendClientEvents } from "@/lib/server-analytics";
 import { isVideoOverShareableLinkLimit } from "@/lib/shareable-link-quota";
 import { playbackUrlValidity } from "@/lib/signed-url-validity";
 import { canViewSpaceAnalytics } from "@/lib/space-analytics-access";
+import { transcriptDownloadKey } from "@/lib/speakers/transcript";
 import { enqueueVideoStorageNameSync } from "@/lib/sync-video-storage-names";
 import { shouldRefuseTorExit, type TorExitSurface } from "@/lib/tor-exit-gate";
 import { userPreferencesObject } from "@/lib/user-preferences-sql";
@@ -3103,14 +3104,21 @@ const getPlayback = Effect.fn("Mobile.getPlayback")(function* (
 	const [bucket] = yield* storage.getAccessForVideo(video);
 	const source = Video.Video.getSource(video);
 
-	const transcriptKey = `${video.ownerId}/${video.id}/transcription.vtt`;
 	const transcriptAllowed =
 		!rules.settings.disableTranscript || !rules.settings.disableCaptions;
 	const transcriptUrl = transcriptAllowed
-		? yield* bucket.headObject(transcriptKey).pipe(
-				Effect.flatMap(() => bucket.getSignedObjectUrl(transcriptKey)),
+		? yield* Effect.tryPromise(() => transcriptDownloadKey(bucket, video)).pipe(
+				Effect.flatMap((key) =>
+					key ? bucket.getSignedObjectUrl(key) : Effect.succeed(null),
+				),
 				Effect.map((url) =>
-					resolveMobileWebResourceUrl(url, serverEnv().WEB_URL, publicOrigin),
+					url
+						? resolveMobileWebResourceUrl(
+								url,
+								serverEnv().WEB_URL,
+								publicOrigin,
+							)
+						: null,
 				),
 				Effect.catchAll(() => Effect.succeed(null)),
 			)

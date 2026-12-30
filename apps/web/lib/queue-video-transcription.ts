@@ -4,7 +4,7 @@ import type { Video } from "@cap/web-domain";
 import { eq } from "drizzle-orm";
 import { isAiGenerationEnabledForUser } from "@/lib/ai-generation-entitlement";
 import { transcribeVideo } from "@/lib/transcribe";
-import { isTranscriptionConfigured } from "@/lib/whisper";
+import { isTranscriptionConfigured } from "@/lib/transcription/configured";
 
 type VideoSourceType = (typeof videos.$inferSelect)["source"]["type"];
 

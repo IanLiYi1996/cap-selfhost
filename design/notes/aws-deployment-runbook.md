@@ -46,7 +46,7 @@ aws ec2 describe-security-groups \
 ## 构建镜像
 
 ```bash
-./infra-aws/scripts/build-images.sh <account> <web-repo> <media-repo> <web-url> [whisper-repo]
+./infra-aws/scripts/build-images.sh <account> <web-repo> <media-repo> <web-url> [media-tasks-repo]
 ```
 
 **不要用管道接 `tail`**。脚本内部有 `set -euo pipefail`，但外层管道会吞掉它的
@@ -60,12 +60,18 @@ cap-web 必须带真实的 `NEXT_PUBLIC_WEB_URL` 构建。用上游发布的 ghc
 `localhost:3000` 内联进所有分享链接和嵌入代码——`apps/web/Dockerfile` 原本把它写死成
 ENV，我们改成了 ARG。
 
-第五个参数（whisper 仓库）是可选的；省略时跳过 whisper 镜像。whisper 镜像约 2.57 GB，
-`medium` 模型权重烧在里面，只有改了 `apps/whisper-server/` 才需要重建。
+第五个参数（媒体任务仓库）是可选的；省略时跳过这个镜像。镜像约 1.4 GB（主要是 LibreOffice 和字体），
+只有改了 `apps/media-tasks/` 才需要重建。
 
-**改 whisper 的 Python 依赖会让模型层失效。** `Dockerfile` 里 `pyproject.toml` / `uv.lock`
-在模型 bake 之前 COPY（必须如此——bake 要用已安装的 `faster_whisper`），所以任何依赖变动
-都会触发重新下载约 1.5 GB 权重，构建要多花几分钟。只改 `src/` 不会。
+**媒体任务在 AWS 里仍然叫 Whisper。** 2026-12 移除了 Whisper 转写，`apps/whisper-server` 改名为
+`apps/media-tasks`，只剩抽关键帧和渲染页面。但 CDK 构造 ID、ECR 仓库、栈输出 `WhisperRepositoryUri`、
+容器名和日志组**故意没改**：改了会重建资源，或让部署过程中启动的任务找不到容器。安全组的描述也不能改，
+改了同样会重建。
+
+部署后怎么验:传一段带画面变化的视频,媒体任务日志应有 `wrote N frames`;给它传一份 PPT 材料,应有
+`rendered N of M pages`;在 Ask 里让它生成 PPT,应再出现一条 `rendered`,回答下面能预览。2026-12-28 部署后四项
+(含 Amazon Transcribe 转写)都验过。**回滚到旧的 cap-web 时要连同任务定义一起回滚**:旧代码只认 `WHISPER_*`,
+新代码只认 `MEDIA_TASK_*`,不匹配时不报错,只是没有画面时间线和材料页图。
 
 **web 镜像构建突然失败、报 postcss / `__turbopack_context__.a is not a function`,先清 build cache。**
 `apps/web/Dockerfile` 挂了一个持久的 Bun 安装缓存
@@ -80,29 +86,17 @@ docker builder prune -af   # 会清掉 cache mount
 判断依据:错误位置和你的改动无关,且**上一次构建成功、期间没有改过 `bun.lock`**。
 实际踩过一次:改的是三个 `.ts` 文件,报错却在 `postcss.config.js`。
 
-**说话人识别(diarization)。** `apps/whisper-server/src/diarize.py`,走 ONNX Runtime
-(faster-whisper 的 VAD 已经带了它),**不引入 PyTorch** —— 权重约 34 MB,而 torch 要约 2 GB。
-速度 0.09 倍实时,6 分钟录制约 30 秒。
+**以下是 2026 年自建 Whisper 时期的说话人分离实测,代码已移除。** 结论对选转写服务仍有用:单个远场
+麦克风录多人时,说话人标签普遍不可靠。
 
-模型和阈值是**实测选出来的**,拿 sherpa-onnx 的参考音频(4 人中文、2 人英文)扫 0.40–0.90:
-
-| embedding | 中文(应为 4) | 英文(应为 2) |
-|---|---|---|
-| 3dspeaker eres2net zh-cn | 阈值不把英文压成 1 就永远不是 4 | — |
-| **3dspeaker CAM++ zh-cn** | **0.55–0.75 全对** | **全程正确** |
-
-取 0.65(平台中间而非边缘)。改阈值前请用同样两段音频复测。
-
-关掉:`DIARIZATION_ENABLED=0`。模型缺失或失败时自动降级成"无说话人",**不会影响转写**。
-
-**说话人分离在长录制上不可用,超过 10 人就整体丢弃。** 固定阈值聚类的失效方式不是"报错",
+**固定阈值聚类在长录制上不可用。** 固定阈值聚类的失效方式不是"报错",
 而是**凭空造说话人**,而且越长越糟。拿真实素材实测(真值 4 人):
 
 | 录制时长 | 自动检测出的说话人数 |
 |---|---|
 | 57 秒参考音频 | 4(正确) |
 | 31 分钟 | 24 |
-| 50 分钟 | 62(阈值 0.75)/ **80**(线上 0.65) |
+| 50 分钟 | 62(阈值 0.75)/ **80**(阈值 0.65) |
 
 **四种修补都试过、都不行,不要再试:**
 
@@ -112,9 +106,6 @@ docker builder prune -af   # 会清掉 cache mount
 - **换聚类算法**:自己用 `SpeakerEmbeddingExtractor` 提嵌入(不需要 torch),换成
   scikit-learn 的层次聚类(cosine + average linkage),n=4 得到 **91/5/4/0**,自动模式
   th=0.7 得到 13 类 —— **比原来更差**
-
-所以 `DIARIZATION_MAX_SPEAKERS`(默认 10)超了就返回空,**没有标签好过错的标签** ——
-字幕是 AI 摘要的输入,`Speaker S82` 会一路污染到摘要里。
 
 ### 根因:单个远场麦克风下,嵌入是按"离麦克风多远"聚的,不是按人
 
@@ -158,20 +149,12 @@ ffmpeg -v error -i <audio> -t 300 -ac 2 -ar 16000 -f s16le /tmp/st.raw -y
 # 相关系数 1.0000 → 单声道源(可能是"只有麦克风",也可能是"同房间一支麦克风")
 ```
 
-**whisper 输出 key 带流水线版本号,改了流水线语义就要升版本。**
-`whisperOutputKey` 现在产出 `whisper.words.v2.json`。workflow 会**复用已存在的输出而不重新起
-任务**(两条路径 + 步骤重试曾导致同时 4 个任务抢写同一对象,最后完成的覆盖其余),而复用
-安全的前提就是这个版本号:旧流水线的产物在旧 key 下,永远不会被找到。改了模型、分词合并、
-简繁转换或 diarization,就把 `WHISPER_OUTPUT_VERSION` 加一。
-
 说话人是通过 **VTT 里的 `Speaker A:` 前缀**传下去的 —— 这是唯一的通道,因为字幕面板和
 AI 摘要都读 `transcription.vtt`。不用 WebVTT 的 `<v A>` 语音跨度,因为 `parseVTT` 是手写的、
 不处理标签,会把 `<v A>` 原样显示出来。
 
-**中文转写会被转成简体。** Whisper 对 `zh` 默认输出繁体，`src/simplified.py` 用 OpenCC
-`t2s` 在解码后转换，按**检测到的**语言（`info.language`）判断而非请求的语言（请求通常是
-`auto`）。用 `t2s` 而不是 `tw2sp`：后者还会替换地区词汇（記憶體→内存），转写必须保持说话人
-实际说的词。非中文完全跳过，不加载转换字典。
+**自定义转录服务的中文会被转成简体**(`lib/transcription/normalize.ts`),只换字形、不替换地区词汇,
+非中文不转。
 
 ## 用户管理
 
@@ -212,7 +195,7 @@ CDK 建的是空壳，值必须手工写入。原因分别是：CloudFront 私�
 mysql://capadmin:<urlencoded-password>@<aurora-endpoint>:3306/cap?ssl=Amazon%20RDS
 ```
 
-## 转写后端:Amazon Transcribe(Whisper 作回退)
+## 转写后端:Amazon Transcribe
 
 2026-11 起批处理转写走 **Amazon Transcribe**(`TRANSCRIPTION_BACKEND=transcribe`,CDK 里给 cap-web 设的)。
 拿两场真实中文会议(64 / 80 分钟)和 Whisper medium 对比过:
@@ -226,8 +209,8 @@ mysql://capadmin:<urlencoded-password>@<aurora-endpoint>:3306/cap?ssl=Amazon%20R
 | 中英混说 | **好**(Agent、GraphRAG、schema) | 弱:写成 gent / MOC,甚至漏掉 |
 | LLM 盲评(24 个时间窗) | 10 | 14 |
 
-成本约 $1.44 / 小时音频(Whisper 几乎为零)。代码在 `apps/web/lib/aws-transcribe.ts`,结果映射成
-`WhisperResult` 形状,下游字幕 / 总结 / 问答不变。
+成本约 $1.44 / 小时音频。代码在 `apps/web/lib/aws-transcribe.ts`,结果映射成
+`TranscriptResult` 形状,下游字幕 / 总结 / 问答不变。
 
 - **任务名**按视频和用途固定:`cap-<videoId>-transcript-v1` / `cap-<videoId>-edit-transcript-v1`;输出写到
   `<userId>/<videoId>/transcribe.<purpose>.v1.json`,存在就直接复用(重试、两条转写路径都收敛到同一个任务)。
@@ -236,9 +219,7 @@ mysql://capadmin:<urlencoded-password>@<aurora-endpoint>:3306/cap?ssl=Amazon%20R
   总结用的语言、不一定是说话的语言,所以只加入候选、不强制。
 - **IAM 的坑:`StartTranscriptionJob` 没有资源级权限**(服务授权参考里资源类型为空),按任务 ARN 收窄会直接
   AccessDenied。现在是 `Resource: *` + 条件 `transcribe:OutputBucketName = 录像桶`;Get / Delete 收窄到 `cap-*`。
-- **切回 Whisper**:去掉 `TRANSCRIPTION_BACKEND`(或设成 `whisper`)再 `cdk deploy`。Whisper 任务本身一直保留,
-  画面时间线的抽关键帧(`TASK_MODE=keyframes`)也还靠它。
-- 用户自配 S3 桶的视频同 Whisper 一样不支持(输入输出都按本桶读写)。
+- 用户自配 S3 桶的视频不支持(输入输出都按本桶读写)。
 - **默认走同步 API `TranscribeAudio`**(`lib/aws-transcribe-sync.ts`),失败或语言不支持时回落到上面的批处理任务。
   实测 30 分钟中文会议:同步 25 s / 批处理 187 s;15 个 2 分钟窗盲评同步赢 10、批处理赢 4,主要赢在中英混说
   (mockup、finalized、Kevin)和业务词(预诊断、服务商);64 分钟会议同步 43 s。
@@ -253,6 +234,27 @@ mysql://capadmin:<urlencoded-password>@<aurora-endpoint>:3306/cap?ssl=Amazon%20R
   - 连续的纯标点(块尾偶尔出现一串"，。，")只保留第一个。
   - IAM:`transcribe:TranscribeAudio` 没有资源类型,`Resource: *`;读 S3 用任务角色自己的权限。
   - 关掉:`TRANSCRIBE_SYNC=false`。
+
+### 自定义转录服务(组织设置 → Transcription)
+
+owner / admin 可以把新录音的转录换成自己的服务,保存后立即生效,不用部署。设计见
+`design/superpowers/specs/2026-12-25-custom-transcription-service-design.md`,代码在 `apps/web/lib/transcription/`。
+
+| 选项 | 填什么 | 说明 |
+|---|---|---|
+| Custom service | OpenAI 兼容地址(含 `/v1`)、模型名、API Key | 必须支持 `verbose_json` 并返回时间戳。超过"单次最大文件"的录音自动切段 |
+| Voice Gateway | `FrontendUrl`、`X-Mcp-Api-Key` 的值、Lambda 或 GPU | 提交任务后每 15 秒查一次,最多等 4 小时 |
+
+- **失败不会回退。** 自定义服务出错时视频标记为 `ERROR`,录音不会发到 Amazon Transcribe。
+- **必须先点 Test 且通过,才能启用。** 改了地址的主机、协议或端口,要重新输入 Key。
+- **地址:** 公网必须 `https`;同 VPC 的内网地址可用 `http`;本机、链路本地和实例元数据地址一律拒绝。
+- **Voice Gateway** 会另存一份录音,默认 7 天后过期,在这里删视频不会删掉那一份。
+- **不受影响的部分:** 实时字幕、桌面端会议片段、开发者 API 仍走原来的服务。
+- **没有部署默认服务的实例不能只靠自定义服务。** `isTranscriptionConfigured()` 只看环境变量,都没配时转录不会启动。
+- Voice Gateway 不给逐字时间,每段内的词位置是估算的,按文字剪辑可能偏。OpenAI 兼容服务未实测。
+- **结果复用:** 存在 `<userId>/<videoId>/transcription-<purpose>/`,文件名带配置指纹。换地址、模型或语言会重新转;
+  要强制重转同一配置,先删掉这个目录。
+- Key 用 `DATABASE_ENCRYPTION_KEY` 加密存在 `organization_transcription_services` 表,不进日志和 workflow 记录。
 
 ### 自定义词典(组织设置 → Transcription)
 
@@ -288,7 +290,7 @@ mysql://capadmin:<urlencoded-password>@<aurora-endpoint>:3306/cap?ssl=Amazon%20R
 `system/transcribe-vocabulary/<orgId>/corrections.json`,最多 500 条。转写完成后在 `workflows/transcribe.ts`
 里对词序列做替换(`lib/transcript-corrections.ts`):可以跨词(识别器把"工单"切成"公"+"单"也能命中),
 合并后的词沿用第一个词的说话人、时间覆盖到最后一个词;英文按整词、不分大小写;同一位置最长的规则优先。
-Transcribe 和 Whisper 两条路径都生效,**只对新转写生效**;读不到规则时照常转写、不纠错。
+Transcribe 和自定义转录服务都生效,**只对新转写生效**;读不到规则时照常转写、不纠错。
   Transcribe 用任务角色自己的 S3 权限读词典文件。
 
 ## 视频问答(Ask 标签页)
@@ -296,13 +298,13 @@ Transcribe 和 Whisper 两条路径都生效,**只对新转写生效**;读不到
 分享页的 Ask 标签页基于视频内容回答问题,回答里的 `[mm:ss]` 可点击跳转。全部是 fork 自有代码:
 `apps/web/lib/video-qa/`、`apps/web/workflows/visual-timeline.ts`、
 `apps/web/app/api/videos/[videoId]/ask/route.ts`、`apps/web/app/s/[videoId]/_components/tabs/Ask.tsx`、
-`apps/whisper-server/src/keyframes.py`。
+`apps/media-tasks/src/keyframes.py`。
 
 **两段式:离线理解一次,问答时只读文字。** 不在提问时把原视频喂给模型(长视频超限、慢、没时间戳)。
 
 1. 转写完成后(`transcribe.ts` 里 `queueVisualTimeline`),或老视频第一次被提问时,`ensureVisualTimeline`
    启动 `visualTimelineWorkflow`:
-   - 复用 Whisper ECS 任务,`TASK_MODE=keyframes`:每秒一张 64×36 灰度图做变化检测,画面停稳后取帧,
+   - 媒体任务 `TASK_MODE=keyframes`:每秒一张 64×36 灰度图做变化检测,画面停稳后取帧,
      静止画面每 90 秒补一帧,超过 200 张时提高阈值;另每 10 秒一张网格帧供 `look_at` 用。1280px JPEG。
      实测 64 分钟录制:155 张关键帧 / 489 帧 / 35 MB。
    - 关键帧约 10 张一批,连同该时间窗的字幕交给 `generation` 模型(Sonnet 5.5),产出画面描述 +
@@ -331,10 +333,56 @@ Transcribe 和 Whisper 两条路径都生效,**只对新转写生效**;读不到
 
 **排查日志:** `[visual-timeline]`(帧数、批次数、保存的片段数、失败的时间窗)、
 `[video-qa] <id> <model>: N steps, usage {...}`(含 `cacheReadTokens`,确认缓存生效)。
-Whisper 日志组里 `wrote N frames (K keyframes)`。
+媒体任务日志组(名字含 `Whisper`)里 `wrote N frames (K keyframes)`。
 
-**限制:** 用户自配 S3 桶的视频没有画面时间线(Whisper 任务角色只能访问本桶),只有基于字幕的回答;
+**限制:** 用户自配 S3 桶的视频没有画面时间线(媒体任务角色只能访问本桶),只有基于字幕的回答;
 截图类视频没有 Ask;上下文上限约 70 万字符,超过返回 413。
+
+### 说话人真名
+
+分享页 Transcript 标签上方的 **Speakers**(只有视频所有者看得到)。设计见
+`design/superpowers/specs/2026-12-29-speaker-names-voiceprint-design.md`,代码在 `apps/web/lib/speakers/`。
+
+- **原始字幕不变。** `transcription.vtt` 里永远是 `Speaker A:`,名字存在 `video_speaker_names`(视频 + 标签 → 人)和
+  `known_people`。读字幕必须经过 `lib/speakers/transcript.ts` 的 `withSpeakerNames`,写回要用 `restoreSpeakerLabels`;
+  `transcript-readers.test.ts` 会拦住漏掉的读取处。同步上游时新增的读取处也要接上。
+- **建议**由 `workflows/speaker-suggestions.ts` 生成,存在 `video_speaker_suggestions`,用户点保存才生效。画面时间线做完后
+  自动触发(没有画面就转录后直接触发);旧录音在面板里点 `Suggest names`。不同说话人的画面**必须放在同一次请求里**:
+  只给一个人的画面时,模型会把发言框当成录制者自己。
+- 模型按**画面编号**回答,不要改回列表:几十张图时它会数错,整份结果就作废(实测 9 场有 2–3 场)。发言标记有三种:
+  格子边框(Teams)、「正在讲话」文字(腾讯会议)、变色的麦克风。名字旁的信号条不是发言标记,静音的人不算。
+- 会议室会作为一个参会人出现,里面坐着好几个人,所以不建议会议室的名字;这些人只能手填。
+- **重新转录会清掉名字和建议**(标签会重新分配)。剪辑后按说话时间重新对应,对不上的清掉并提示。剪辑过的视频不用画面线索。
+- 保存名字后重写总结、重建知识库、删掉旧翻译;手改过的总结只替换标签。在设置里给人改名不重写总结。
+- **声纹**:名字旁勾 `Remember this voice`(需先征得对方同意)后,`workflows/voice-samples.ts` 启动媒体任务
+  `TASK_MODE=speaker-embeddings` 算出这个人的平均声纹,用 `DATABASE_ENCRYPTION_KEY` 加密存在 `video_speaker_names.voiceprint`;
+  清空名字、换人、删人、删视频、重新转录都会一起删掉。同意时间在 `known_people.voiceConsentAt`。每人最多 10 份。
+  - 以后出建议时,只要这个用户记住过人,就给会议里**每个标签**临时算声纹来比对。临时文件在 `system/voiceprints/`,读完即删,
+    生命周期规则 1 天兜底。声纹不进日志、不进 workflow 记录、不通过 API 返回。
+  - 不启动的情况:没记住任何人、没配媒体任务、没有加密密钥、视频在用户自己的桶或 Google Drive、说话不足 12 秒。
+  - **People 页**(`/dashboard/people`,取代个人设置里的名单):集中确认各场的建议、管理每个人的声音、上传或现场录一段声音、
+    用声音把旧录音再认一遍。上传的音频放在 `system/voiceprints/uploads/<id>/audio`,`workflows/voice-upload.ts` 算完就删,
+    声纹存 `person_voice_uploads`(每人最多 5 份)。`workflows/identify-people.ts` 每次 4 场,不重跑画面和对话。设计见
+    `design/superpowers/specs/2026-12-30-people-page-design.md`。
+  - 分数线在 `lib/speakers/voices.ts`(`LIKELY`/`MAYBE`/`MARGIN`),来自盲测,见设计文档。**换模型或改取片段的规则时**,要重新盲测、
+    改 `VOICE_MODEL`,旧声纹会自动不用,下次保存名字时补新的。
+  - 取样没成功时,面板会写明这场还没加进去,并给 `Try again`(媒体任务失败、网页端重新部署都会中断取样)。
+  - **回退到没有声纹的网页版本前**,先清空 `video_speaker_names` 的 `voiceprint` 和 `voiceModel`:旧代码换人时不会清掉它们,
+    会把上一个人的声音留在新名字下。
+  - 日志:`[speakers] <video>: stored N of M voices`、`comparing voices failed`、`storing voices failed`;媒体任务打印
+    `embedded N voices`。
+- 排查日志:`[speakers] <video>: N labels, M frames, V known voices, K suggestions`,日志里不写人名。
+- **线上验证(2026-12-29)**:17 个建议经视频所有者核对全部正确,但提示词和规则也是看着这些录音调的,新会议上的准确率
+  还没测过。用一段合成录音走过:填名字 → 字幕、总结、Ask、知识库搜索、下载(txt)、英文翻译都用名字;剪掉第一句后名字仍在
+  对的人上;清空后字幕和总结恢复成 `Speaker A/B`。
+- **声纹线上验证(2026-12-30)**:两段合成录音(同样两个声音、内容不同、先后相反),只记住其中一人。第二段认出了他,没同意的人没有
+  提示也没存声纹;第二段保存后自动加了样本;忘记后两份都清空,重新找不再提示;`system/voiceprints/` 没有残留,日志里没有名字和向量。
+  存一份约 1 分钟内完成。真人录音只在盲测里验证过,线上还没用过;界面上的 `Try again` 和 `Forget voice` 按钮只有自动测试。
+- **People 页线上验证(2026-12-30)**:上传一段单人合成录音,约一分钟存好,之后导入的录音自动认出了他;两个人的、太短的、坏的
+  文件都没存,原因写对了;点 Yes、单独删除一份声音正常;`system/voiceprints/` 无残留,日志里没有名字。再识别 31 场约 12 分钟。
+  **没验证的**:浏览器里现场录音(自动化浏览器没有麦克风)、真人单独录音能否认出会议里的同一人、点 No、同一场连点两个 Yes 后总结补写。
+- **没在线上测过**(只有自动测试):桌面端、手机端、MCP 和播放器字幕里的名字,重新转录后清除,设置里合并和改名,复制 Cap
+  (已知不带名字)。
 
 ### 会议材料与问答历史
 
@@ -345,7 +393,7 @@ Whisper 日志组里 `wrote N frames (K keyframes)`。
 - 格式:PDF、docx、pptx、xlsx、html/htm、md、txt、csv、tsv、json。单个 25 MB,每个视频 100 个。
 - **上传时**先同步提取一次文字(`extract.ts`),材料马上可用;PDF/Word/PPT/Excel 随后进入
   `materialProcessingWorkflow`:
-  1. whisper 任务 `TASK_MODE=render-pages`:LibreOffice 转 PDF(镜像里带 Noto CJK 字体)、PyMuPDF 每页渲染
+  1. 媒体任务 `TASK_MODE=render-pages`:LibreOffice 转 PDF(镜像里带 Noto CJK 字体)、PyMuPDF 每页渲染
      1280px JPEG 并取页文字。最多 500 页。
   2. Sonnet 5.5 每批 6 页看图写**视觉笔记**(图表数值、表格、流程图、截图)和一句话大纲;没有文字层的页
      (扫描件)直接转写。最多 300 页。
@@ -358,7 +406,7 @@ Whisper 日志组里 `wrote N frames (K keyframes)`。
   删除材料会删掉整个目录。下载一律走 `attachment` 签名 URL——上传的 HTML 绝不能在本域渲染。
 - 问答历史按"视频 × 用户"存在 `<owner>/<video>/ask-history/<userId>.v1.json`,最多 60 条。
 - 排查日志:`[materials] <video>/<material>: rendered N of M pages`、`…: ready, N pages, K notes`;
-  whisper 日志组里 `rendered N of M pages`。
+  媒体任务日志组里 `rendered N of M pages`。
 
 ### 纯音频 Cap(导入页的音频文件、桌面端会议录音)
 
@@ -419,7 +467,7 @@ Whisper 日志组里 `wrote N frames (K keyframes)`。
   Noto Sans SC 子集(3 MB,GB2312 + 拉丁,OFL)。`output/` 里的 PNG 变成图片 ref,Office/PDF/CSV 变成可下载文件。
 - **存储**:`artifacts/<userId>/<id>/`(meta.json、spec.json、`file.<扩展名>`、`preview/`),在用户自己的默认桶里;
   key 由登录用户推出,别人拿到 id 也取不到。下载一律带 `attachment` 的签名 URL。
-- **预览**:PPT 和 Word 生成后用 whisper 任务的 `render-pages` 渲染缩略图(和会议材料同一套),约 1–2 分钟。
+- **预览**:PPT 和 Word 生成后用媒体任务的 `render-pages` 渲染缩略图(和会议材料同一套),约 1–2 分钟。
 - **导出按钮**:每条回答下面的 "Export Markdown / Word" 不再调用模型,直接把这条回答转成文件。
 - **流式输出**:`lib/ai/stream-answer.ts` 在模型开始调用工具时就开始响应,工具跑着时每 15 秒发一个零宽空格
   (`\u200b`),否则生成文件超过 60 秒会被 CloudFront 的读超时断开;前端显示和保存历史时都会去掉它。
@@ -459,8 +507,17 @@ Studio 模式和上传的视频没有实时字幕,只有录完后的批量转写
 ## MCP:让用户自己的 agent 上传、下载和查询
 
 `https://<实例>/api/mcp`(Streamable HTTP,OAuth 2.1 + 动态注册)。接入:
-`claude mcp add --transport http cap https://<实例>/api/mcp`,首次调用时浏览器里登录 Cap(接了公司 IdP 的实例走那个 IdP)
-并在授权页勾选要给的权限。
+
+```bash
+claude mcp add -s user --transport http cap-cloud https://<实例>/api/mcp   # 之后在 /mcp 里授权
+codex mcp add cap-cloud --url https://<实例>/api/mcp                       # 会直接打开浏览器授权
+```
+
+浏览器里登录 Cap(团队实例走 Midway)并在授权页勾选要给的权限。
+
+**名字用 `cap-cloud`,不要用 `cap`。** 桌面 App(设置 → MCP & CLI)给 Claude Code、Codex、Cursor 注册的本地服务器
+固定叫 `cap`;同名时 App 会报配置不兼容,或在某个项目里被云端那份盖住。本地那份也带一套云端工具(与云端至少 42 个
+同名,登录各自独立),录制和剪辑用 `cap`,查视频库、知识库和会议材料用 `cap-cloud`。
 
 **2026-12 起用上游的 MCP。** 上游 12-17 自己做了按 scope 授权的 MCP(15 种权限、约 50 个工具:读写录像、
 转写、评论、上传、文件夹、空间、组织成员等,见 `apps/web/lib/mcp-tools.ts`、`mcp-scopes.ts`),覆盖了我们
@@ -543,7 +600,7 @@ CloudFront 的 ENI 确实在那个 CIDR 里。症状是目标 healthy、distribu
 
 **批处理转写的门控有十处,同步上游后要全部检查,而且上游还在不断加新的。** 上游把
 `if (!serverEnv().ASSEMBLY_API_KEY)` 复制在每个会排转写的入口,我们统一改成了
-`isTranscriptionConfigured()`(定义在 `apps/web/lib/whisper.ts`,含义是"有任一批处理
+`isTranscriptionConfigured()`(定义在 `apps/web/lib/transcription/configured.ts`,含义是"有任一批处理
 转写后端可用")。分别是:
 
 - `apps/web/lib/transcribe.ts` — **入口**,漏了这处会让转写根本不进队列
@@ -564,7 +621,7 @@ CloudFront 的 ENI 确实在那个 CIDR 里。症状是目标 healthy、distribu
 
 `apps/web/lib/live-transcribe.ts` 和 `apps/web/workflows/live-transcribe.ts` 里的
 `ASSEMBLY_API_KEY` 判断**应当保留**:那是实时流式字幕,依赖 AssemblyAI 的 streaming
-API,Whisper 批处理替代不了,该功能在本实例上不可用。
+API,批处理转写替代不了,该功能在本实例上不可用。
 
 症状与排查:日志出现 `Failed to queue transcription` 或
 `No transcription backend configured` 就是门控没改全。视频照样能上传播放,只是永远没字幕。
@@ -575,18 +632,17 @@ macOS 上最常见的原因是没给 Cap 麦克风权限,或者录制时没选�
 "看起来在录、但音轨为空"。
 
 **不要在有人录制的时候重新部署 web 服务。** 转写 workflow 跑在 cap-web 的任务里,
-`force-new-deployment` 会把它连同进行中的 workflow 一起回收。Whisper 是独立的 ECS 任务,
-它照样会跑完并把词表写进 S3,但负责轮询结果、生成 VTT、写 `COMPLETE` 的那一步没了,于是:
+`force-new-deployment` 会把它连同进行中的 workflow 一起回收。Transcribe 批处理任务和 Voice Gateway 任务在外部
+照样会跑完,但负责取结果、生成 VTT、写 `COMPLETE` 的那一步没了,于是:
 
 - `transcriptionStatus` 永久停在 `PROCESSING`(没有任何服务端回收机制,
   `markError` 只在 workflow 的 catch 里执行)
 - `audio-temp.mp3` 留在桶里(`cleanupTempAudio` 没跑),这是判断"卡在半路"最快的标志
-- `whisper.words.json` 存在但没有 `transcription.vtt`
+- 没有 `transcription.vtt`
 
 **恢复办法:让 owner 在分享页点 Retry Transcription**(或 POST
 `/api/videos/<videoId>/retry-transcription`,它把状态置回 `null`,由 `get-status.ts` 自动重排)。
-**重试几秒就完成,不会重跑推理** —— `transcribe.ts:809` 第一次轮询就会命中 S3 里已经存在的
-`whisper.words.json`(会多起一个 whisper 任务,约 $0.02,可忽略)。
+重试时会复用已经存下的转写结果或进行中的外部任务,不重复付费。
 
 **Server Actions 必须把 CloudFront 域名加进 `allowedOrigins`。** 这是本部署形态最隐蔽的一个坑,
 症状极具误导性:**页面能正常打开、数据也是对的,但任何客户端交互都不生效,手动刷新才会更新**。
@@ -727,4 +783,5 @@ Aurora 保留 7 天备份,真出事可以按时间点恢复。
 - 无自定义域名，用 CloudFront 默认域名
 - Cap 的手机 App 连到本实例找不到可用登录方式——它读自己的配置结构，只认
   apple/google/workos
-- 用户自配的 S3 桶里的视频不会走 Whisper 转写（Whisper 任务的 IAM 只能访问我们的桶）
+- 用户自配的 S3 桶里的视频没有画面时间线，也不能用 Amazon Transcribe 批处理任务（IAM 只能访问我们的桶）；
+  自定义转录服务经签名 URL 读音频，代码上没有这个限制，未实测

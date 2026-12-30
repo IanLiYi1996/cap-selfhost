@@ -15,7 +15,7 @@ import {
 } from "@/lib/desktop-recording-jobs";
 import type { RecordingVerification } from "@/lib/desktop-recording-verification";
 import { transcribeVideo } from "@/lib/transcribe";
-import { isTranscriptionConfigured } from "@/lib/whisper";
+import { isTranscriptionConfigured } from "@/lib/transcription/configured";
 import { finalizeDesktopRecordingWorkflow } from "@/workflows/finalize-desktop-recording";
 
 export { isRetryableDesktopSegmentsFinalizationError } from "@/lib/desktop-segments-retryable-errors";

@@ -1,3 +1,4 @@
+import { transcriptDownloadKey } from "@/lib/speakers/transcript";
 import "server-only";
 
 import { randomUUID } from "node:crypto";
@@ -116,8 +117,8 @@ export async function getMcpDownloads(viewer: Viewer, id: string) {
 			url: await sign(videoKey, fileName),
 		});
 	}
-	const vttKey = `${video.ownerId}/${video.id}/transcription.vtt`;
-	if (await exists(vttKey)) {
+	const vttKey = await transcriptDownloadKey(bucket, video);
+	if (vttKey) {
 		const fileName = downloadName(video.name, "vtt");
 		files.push({
 			kind: "transcript",

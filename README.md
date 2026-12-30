@@ -15,7 +15,8 @@
 | | 说明 |
 |---|---|
 | **一条命令部署** | `./infra-aws/scripts/deploy.sh` 从空账号部署到可用实例,之后每次更新也是同一条命令,见 [`infra-aws/DEPLOY.md`](infra-aws/DEPLOY.md) |
-| **Amazon Transcribe 转写** | 中英自动识别、说话人识别、完整标点;1 小时 45 分钟的录制约 9 分钟出字幕。自建 Whisper 作回退 |
+| **Amazon Transcribe 转写** | 中英自动识别、说话人识别、完整标点;1 小时 45 分钟的录制约 9 分钟出字幕 |
+| **自定义转录服务** | 管理员可在 Organization Settings → Transcription 换成 OpenAI 兼容的转录服务(自建或公开 API)或 Voice Gateway,不用重新部署。失败时直接报错,不会改用别的服务 |
 | **Claude 总结与章节** | Amazon Bedrock 上的 Claude Sonnet 5.5 生成标题、总结和章节 |
 | **视频问答(Ask 标签页)** | Claude Opus 5.5 基于**完整字幕 + 画面时间线 + 会议材料**回答,每个结论带可点击的 `[mm:ss]`;需要看清画面细节时自己调用 `look_at` 查看关键帧;每人的对话按视频保存,下次打开接着问 |
 | **会议材料** | 每个录屏一个 Materials 标签:上传 PDF、Word、PowerPoint、Excel、HTML、Markdown 等,长期保存;每页渲染成图片,模型为图表、表格、截图写视觉笔记,扫描件也能读;问答时与录屏一起引用(《文件名》[第 N 页]),材料很多时按目录检索、按页阅读、看原图 |
@@ -36,7 +37,7 @@
 - **录像桶是私有的。** 播放和下载用 CloudFront **签名 URL**(1 小时有效),CloudFront 通过 Origin Access Control 读桶;
   ECS 任务经 S3 网关端点访问,不走 NAT。
 - **常驻的只有两个 Fargate 服务**:`cap-web`(Next.js)和 `media-server`,通过 ECS Service Connect 互访。
-  Whisper 是**按需启动**的一次性 Fargate 任务,只在抽关键帧(或回退转写)时运行。
+  媒体任务是**按需启动**的一次性 Fargate 任务,只在抽关键帧、渲染材料页时运行。
 - **数据库**是 Aurora Serverless v2(MySQL,0.5–4 ACU);所有密钥在 Secrets Manager,镜像在 ECR,日志在 CloudWatch。
 - 架构图是 draw.io 可编辑的 SVG:直接拖进 [diagrams.net](https://app.diagrams.net) 就能改。
 
@@ -47,7 +48,7 @@ flowchart LR
     A["录制上传<br/>桌面端 · 浏览器 · Chrome 插件"] --> B["media-server<br/>转码 · 生成播放源"]
     B --> C["Amazon Transcribe<br/>字幕 · 说话人 · 标点"]
     C --> D["Claude Sonnet 5.5<br/>标题 · 总结 · 章节"]
-    C --> E["Whisper 任务抽关键帧<br/>Sonnet 5.5 生成画面时间线"]
+    C --> E["媒体任务抽关键帧<br/>Sonnet 5.5 生成画面时间线"]
     D --> F["Ask 标签页<br/>Claude Opus 5.5 问答"]
     E --> F
 ```
@@ -145,9 +146,11 @@ git clone https://github.com/IanLiYi1996/cap-selfhost.git && cd cap-selfhost
 
 | 路径 | 内容 |
 |---|---|
-| `infra-aws/` | CDK 栈(网络、存储、数据库、计算、前门、Cognito、Whisper)、`deploy.sh`、`DEPLOY.md` |
-| `apps/whisper-server/` | 按需运行的 Whisper 任务:回退转写、说话人识别、繁转简、抽关键帧 |
+| `infra-aws/` | CDK 栈(网络、存储、数据库、计算、前门、Cognito、媒体任务)、`deploy.sh`、`DEPLOY.md` |
+| `apps/media-tasks/` | 按需运行的媒体任务:抽关键帧、渲染材料页 |
 | `apps/web/lib/aws-transcribe.ts` | Amazon Transcribe 转写后端 |
+| `apps/web/lib/transcription/` | 自定义转录服务:OpenAI 兼容客户端、Voice Gateway 客户端、切段、配置和测试 |
+| `apps/web/lib/speakers/` · `apps/web/workflows/{speaker-suggestions,voice-samples}.ts` · `apps/media-tasks/src/voices.py` | 说话人真名:从画面、材料、对话和记住的声音给出建议,确认后用于字幕、总结、问答 |
 | `apps/web/lib/video-qa/` · `apps/web/workflows/visual-timeline.ts` | 视频问答与画面时间线 |
 | `apps/web/app/api/videos/[videoId]/ask/` · `apps/web/app/s/[videoId]/_components/tabs/Ask.tsx` | 问答接口和 Ask 标签页 |
 | `apps/web/lib/video-materials/` · `apps/web/workflows/material-processing.ts` | 会议材料:上传、逐页渲染与视觉笔记、分层问答 |

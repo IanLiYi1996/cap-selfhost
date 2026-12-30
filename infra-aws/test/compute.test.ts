@@ -329,7 +329,7 @@ describe("Compute", () => {
 		expect(names.filter((n) => n.startsWith("COGNITO_"))).toEqual([]);
 	});
 
-	it("cap-web 容器的环境变量包含全部四个 WHISPER_* 配置（缺任一则 isWhisperConfigured 返回 false）", () => {
+	it("cap-web 容器的环境变量包含全部四个 MEDIA_TASK_* 配置（缺任一则 isMediaTaskConfigured 返回 false）", () => {
 		const webDef = taskDefs().find((def) => {
 			const containers =
 				(def.Properties?.ContainerDefinitions as Array<
@@ -345,10 +345,10 @@ describe("Compute", () => {
 			).find((c) => (c.Name as string | undefined) === "web")
 				?.Environment as Array<{ Name: string }>) ?? [];
 		const names = env.map((e) => e.Name);
-		expect(names).toContain("WHISPER_CLUSTER_ARN");
-		expect(names).toContain("WHISPER_TASK_DEFINITION_ARN");
-		expect(names).toContain("WHISPER_SUBNET_IDS");
-		expect(names).toContain("WHISPER_SECURITY_GROUP_ID");
+		expect(names).toContain("MEDIA_TASK_CLUSTER_ARN");
+		expect(names).toContain("MEDIA_TASK_DEFINITION_ARN");
+		expect(names).toContain("MEDIA_TASK_SUBNET_IDS");
+		expect(names).toContain("MEDIA_TASK_SECURITY_GROUP_ID");
 	});
 
 	it("target group health check 接受 200-399（/ 对未认证请求返回 307）", () => {

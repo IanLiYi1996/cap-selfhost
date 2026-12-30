@@ -26,9 +26,9 @@ import {
 	pinyinSimilarity,
 	transcriptLines,
 } from "@/lib/transcript-word-fixes";
-import type { WhisperWord } from "@/lib/whisper";
+import type { TranscriptWord } from "@/lib/transcription/words";
 
-const words = (...texts: string[]): WhisperWord[] =>
+const words = (...texts: string[]): TranscriptWord[] =>
 	texts.map((text, i) => ({
 		text,
 		start: i,
@@ -73,7 +73,7 @@ describe("pinyin gate", () => {
 describe("transcriptLines", () => {
 	it("breaks at sentence ends and speaker changes", () => {
 		const list = words("你好", "。", "我们", "开始");
-		list[3] = { ...list[3], speaker: "B" } as WhisperWord;
+		list[3] = { ...list[3], speaker: "B" } as TranscriptWord;
 		expect(transcriptLines(list).map((line) => line.text)).toEqual([
 			"你好。",
 			"我们",

@@ -2,8 +2,8 @@ import type { videos } from "@cap/database/schema";
 import { Storage } from "@cap/web-backend/src/Storage/index";
 import { Option } from "effect";
 import { start } from "workflow/api";
+import { isMediaTaskConfigured } from "@/lib/media-tasks";
 import { decodeStorageVideo } from "@/lib/video-storage";
-import { isWhisperConfigured } from "@/lib/whisper";
 import { runWorkflowPromise } from "@/lib/workflow-runtime";
 import { visualTimelineWorkflow } from "@/workflows/visual-timeline";
 import { visualTimelineKey, visualTimelineLockKey } from "./artifacts";
@@ -22,7 +22,7 @@ const LOCK_TTL_MS = 3 * 60 * 60 * 1000;
 type VideoRow = typeof videos.$inferSelect;
 
 /**
- * The keyframe task reads the source through the Whisper task role, which only
+ * The keyframe task reads the source through the media task role, which only
  * reaches the deployment's own bucket, so videos in a user-configured bucket
  * have no visual timeline (they still get transcript-only answers).
  */
@@ -30,10 +30,11 @@ export const canBuildVisualTimeline = (video: VideoRow) =>
 	!video.isScreenshot &&
 	!video.metadata?.audioOnly &&
 	!video.bucket &&
-	isWhisperConfigured();
+	isMediaTaskConfigured();
 
 export async function ensureVisualTimeline(
 	video: VideoRow,
+	options: { suggestSpeakers?: boolean } = {},
 ): Promise<VisualTimelineState> {
 	if (!canBuildVisualTimeline(video)) return "unavailable";
 
@@ -61,7 +62,7 @@ export async function ensureVisualTimeline(
 	await bucket
 		.putObject(lockKey, String(Date.now()), { contentType: "text/plain" })
 		.pipe(runWorkflowPromise);
-	await start(visualTimelineWorkflow, [{ videoId, userId }]);
+	await start(visualTimelineWorkflow, [{ videoId, userId, ...options }]);
 	console.log(`[visual-timeline] Started for video ${videoId}`);
 	return "started";
 }

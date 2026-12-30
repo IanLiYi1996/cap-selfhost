@@ -4,7 +4,7 @@
  * Space-joining is correct for English and wrong for Chinese and Japanese, which
  * do not separate words. A Chinese transcript joined with spaces reads
  * "我是 想 往 里 腾 我 跟你 说" instead of "我是想往里腾我跟你说" — and it is not a
- * cosmetic issue only, because Whisper's Chinese "words" are sub-word tokens, so
+ * cosmetic issue only, because some services' Chinese "words" are sub-word tokens, so
  * the spaces land mid-word.
  *
  * Korean is deliberately excluded: Hangul is written with spaces between words.
@@ -29,7 +29,7 @@ const firstCodePoint = (text: string): string | undefined =>
  * Whether a space belongs between two adjacent fragments.
  *
  * False when either side of the boundary is CJK, which covers CJK-to-CJK as well
- * as the mixed case (`放` + `feature`) where Whisper reports no space either.
+ * as the mixed case (`放` + `feature`) where services report no space either.
  */
 export function needsSpaceBetween(left: string, right: string): boolean {
 	if (!left || !right) return false;

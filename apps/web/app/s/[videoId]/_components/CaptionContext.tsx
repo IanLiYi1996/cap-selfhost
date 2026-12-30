@@ -93,6 +93,19 @@ function CaptionProviderForVideo({
 		};
 	}, []);
 
+	// Translations are made from the original text, names included.
+	const translatedFrom = useRef<string | null>(null);
+	useEffect(() => {
+		if (
+			translatedFrom.current &&
+			translatedFrom.current !== originalVttContent
+		) {
+			translations.current.clear();
+			setTranslatedVttContent(new Map());
+		}
+		translatedFrom.current = originalVttContent;
+	}, [originalVttContent]);
+
 	const { data: availableData, isLoading: isLoadingAvailable } = useQuery({
 		queryKey: ["availableTranslations", videoId],
 		queryFn: () => getAvailableTranslations(videoId),

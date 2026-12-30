@@ -63,7 +63,11 @@ function StateChip({ state }: { state: LanguageState }) {
 	return <StatusChip>Not set</StatusChip>;
 }
 
-export function TranscriptionVocabulary() {
+export function TranscriptionVocabulary({
+	customService,
+}: {
+	customService: boolean;
+}) {
 	const textareaId = useId();
 	const [loaded, setLoaded] = useState<Loaded | null>(null);
 	const [loadError, setLoadError] = useState<string | null>(null);
@@ -161,6 +165,14 @@ export function TranscriptionVocabulary() {
 	return (
 		<div className="flex flex-col gap-10">
 			<SettingsSection title="Custom vocabulary">
+				{customService && (
+					<div className="mb-3">
+						<SettingsNotice>
+							Terms are sent to the custom service as a prompt. The status below
+							is for Amazon Transcribe only.
+						</SettingsNotice>
+					</div>
+				)}
 				<SettingsCard>
 					<SettingsRow
 						title="Terms Transcribe should recognize"

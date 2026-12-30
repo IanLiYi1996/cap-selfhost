@@ -4,7 +4,7 @@ import { isAiConfigured } from "@/lib/ai/provider";
 import { runWithAiProviders } from "@/lib/ai/run";
 import { appendFragment } from "@/lib/text-join";
 import { applyCorrections } from "@/lib/transcript-corrections";
-import type { WhisperWord } from "@/lib/whisper";
+import type { TranscriptWord } from "@/lib/transcription/words";
 
 /**
  * A model proofreads the transcript for words recognition misheard, and only
@@ -37,7 +37,7 @@ export interface TranscriptLine {
 }
 
 /** Sentences (or speaker turns, or 80 characters) of the word list. */
-export function transcriptLines(words: WhisperWord[]): TranscriptLine[] {
+export function transcriptLines(words: TranscriptWord[]): TranscriptLine[] {
 	const lines: TranscriptLine[] = [];
 	let text = "";
 	let from = 0;
@@ -249,9 +249,9 @@ export function parseProposals(text: string): Proposal[] {
  * was proposed for. Any failure leaves the words as they were.
  */
 export async function fixMisheardWords(
-	words: WhisperWord[],
+	words: TranscriptWord[],
 	context: { title: string; glossary: string[] },
-): Promise<{ words: WhisperWord[]; fixes: number }> {
+): Promise<{ words: TranscriptWord[]; fixes: number }> {
 	if (words.length === 0 || !isAiConfigured("generation")) {
 		return { words, fixes: 0 };
 	}
@@ -320,7 +320,7 @@ export async function fixMisheardWords(
 	}
 
 	if (accepted.size === 0) return { words, fixes: 0 };
-	const fixed: WhisperWord[] = [];
+	const fixed: TranscriptWord[] = [];
 	let fixes = 0;
 	lines.forEach((line, index) => {
 		const slice = words.slice(line.from, line.to);

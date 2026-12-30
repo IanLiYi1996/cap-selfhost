@@ -22,7 +22,7 @@ Cap 实例:录屏上传、播放、分享,Amazon Transcribe 自动转写字幕(I
 **一台构建机**(Linux 或 macOS 都行,镜像统一构建成 x86_64)
 
 - Docker(在运行中)、Node 24+、[Bun](https://bun.sh) 1.4、AWS CLI v2、`openssl`、`python3`、`jq`、`curl`
-- 约 25 GB 空闲磁盘(Whisper 镜像约 3.3 GB,含渲染会议材料用的 LibreOffice;构建缓存更大)
+- 约 25 GB 空闲磁盘(媒体任务镜像约 1.4 GB,含渲染会议材料用的 LibreOffice;构建缓存更大)
 - AWS 凭证已配置好(`aws sts get-caller-identity` 能返回你的账号)
 
 **费用**(粗略估算,以账单为准)
@@ -51,7 +51,7 @@ git checkout dev
 4. **首次部署**:先以 0 个任务建出整套资源(镜像要用到站点地址,而地址要部署后才有)
 5. 查出 CloudFront 为 VPC origin 自动创建的安全组
 6. 填写 CDK 无法自动填的两个 secret:CloudFront 私钥、数据库连接串
-7. 用你自己的站点地址构建并推送 web、media-server、Whisper 三个镜像
+7. 用你自己的站点地址构建并推送 web、media-server、media-tasks 三个镜像
 8. 正式部署,等服务稳定
 9. 在 Cognito 里创建 `--admin-email` 这个用户,并**打印一次**它的密码
 
@@ -136,7 +136,7 @@ client secret 后再接入(需要改 CDK,暂未内置)。
 ```bash
 git pull
 ./infra-aws/scripts/deploy.sh            # 重建 web / media-server 镜像并滚动
-./infra-aws/scripts/deploy.sh --with-whisper   # 改了 apps/whisper-server/ 时
+./infra-aws/scripts/deploy.sh --with-media-tasks   # 改了 apps/media-tasks/ 时
 ./infra-aws/scripts/deploy.sh --skip-images    # 只改了 infra-aws/ 时
 ```
 
@@ -151,10 +151,11 @@ git pull
 | 站点所有请求 504 | 部署时漏了 CloudFront 安全组。用脚本部署不会发生;手动 `cdk deploy` 时必须带 `-c cfVpcOriginSgId=<id>` |
 | 视频能播,但没有总结 / 问答报错 | Bedrock 模型没开通,见前提 |
 | Knowledge 搜不到东西 | 先确认点过 "Index existing meetings";再看 cap-web 日志里的 `[knowledge]`;Nova 2 Embeddings 没开通时会报错 |
-| 会议材料一直显示 Reading pages… | 渲染跑在按需的 Whisper 任务里,看 Whisper 日志组的 `rendered N of M pages` 和 cap-web 日志的 `[materials]` |
+| 会议材料一直显示 Reading pages… | 渲染跑在按需的媒体任务里,看它的日志组(名字含 `Whisper`)里的 `rendered N of M pages` 和 cap-web 日志的 `[materials]` |
 | web 镜像构建突然报 postcss / `__turbopack_context__` 错误 | 构建缓存损坏:`docker builder prune -af` 后重跑 |
 | 登录后提示邮箱未验证 | 用户缺少 `email_verified=true`,用 `admin-update-user-attributes` 补上 |
 | 转写一直不出 | 看 cap-web 日志里的 `[transcribe]` / `[aws-transcribe]`;在分享页点 Retry Transcription |
+| 配了自定义转录服务后转写失败 | 设置页点 Test 看报错;cap-web 日志搜 `[transcribe]` 加视频 ID。失败不会改用 Amazon Transcribe:修好服务或切回默认,再点 Retry Transcription |
 | 账号开启 VPC Block Public Access 后整站 5xx | CloudFront VPC origin 被 BPA 挡住。`deploy.sh` 检测到 BPA 开启时会给 ALB 所在的子网建双向排除(这些子网已被栈外的排除覆盖时不再重复建)(直接用 `cdk deploy` 要加 `-c bpaExclusions=true`);`block-bidirectional` 模式还会挡住 NAT 出公网,需要改用 `block-ingress`;确认 `aws ec2 describe-vpc-block-public-access-exclusions --max-results 10` 里两个排除都是 `create-complete`;排除由栈管理,不要再手动给这些子网建 |
 | 录制一直显示 Processing failed | 自动重试用完后由 EventBridge 每 15 分钟调一次恢复接口;看规则 `CapStack-RecoveryCron*` 的 `FailedInvocations` 和 cap-web 日志的 `[desktop-segments-recovery]` |
 | Chrome 插件提示 Could not reach Cap (400) | 插件 ID 不是商店版。自己打包的插件要把 `CAP_CHROME_EXTENSION_ID` 改成它的 ID |

@@ -33,6 +33,7 @@ import { type CaptionLanguage, useCaptionContext } from "../CaptionContext";
 import type { TranscriptEntry } from "../utils/parse-transcript-vtt";
 import { parseTranscriptVTT } from "../utils/parse-transcript-vtt";
 import { formatTime } from "../utils/transcript-utils";
+import { SpeakerNames } from "./SpeakerNames";
 import { TranscriptEditor, TranscriptRow } from "./transcript-row";
 
 interface TranscriptProps {
@@ -905,6 +906,20 @@ export const Transcript: React.FC<TranscriptProps> = ({ data, onSeek }) => {
 					</div>
 				</div>
 			</div>
+
+			{canEdit && (
+				<SpeakerNames
+					videoId={data.id}
+					onSeek={onSeek}
+					onSaved={() => {
+						invalidateTranscript(data.id);
+						// The summary starts over, so its progress is worth asking for.
+						for (const key of ["videoStatus", "availableTranslations"]) {
+							void queryClient.invalidateQueries({ queryKey: [key, data.id] });
+						}
+					}}
+				/>
+			)}
 
 			<div className="overflow-y-auto flex-1 relative">
 				{isTranslating && (

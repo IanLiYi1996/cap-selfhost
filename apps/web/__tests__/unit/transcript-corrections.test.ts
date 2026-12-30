@@ -3,9 +3,9 @@ import {
 	applyCorrections,
 	parseCorrections,
 } from "@/lib/transcript-corrections";
-import type { WhisperWord } from "@/lib/whisper";
+import type { TranscriptWord } from "@/lib/transcription/words";
 
-const words = (...texts: string[]): WhisperWord[] =>
+const words = (...texts: string[]): TranscriptWord[] =>
 	texts.map((text, index) => ({
 		text,
 		start: index,
@@ -13,7 +13,7 @@ const words = (...texts: string[]): WhisperWord[] =>
 		confidence: null,
 		speaker: index < 2 ? "A" : "B",
 	}));
-const texts = (result: WhisperWord[]) => result.map((word) => word.text);
+const texts = (result: TranscriptWord[]) => result.map((word) => word.text);
 
 describe("parseCorrections", () => {
 	it("reads wrong -> right lines and reports bad ones", () => {

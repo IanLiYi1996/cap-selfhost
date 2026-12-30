@@ -1,4 +1,4 @@
-import type { Storage } from "@cap/web-backend";
+import type { Storage } from "@cap/web-backend/src/Storage/index";
 import { type Effect, Option } from "effect";
 import { runWorkflowPromise } from "@/lib/workflow-runtime";
 

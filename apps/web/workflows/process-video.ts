@@ -28,8 +28,8 @@ import {
 } from "@/lib/progressive-processing";
 import { fetchStorageUrl } from "@/lib/storage-fetch";
 import { transcribeVideo } from "@/lib/transcribe";
+import { isTranscriptionConfigured } from "@/lib/transcription/configured";
 import { decodeStorageVideo } from "@/lib/video-storage";
-import { isTranscriptionConfigured } from "@/lib/whisper";
 import { runWorkflowPromise } from "@/lib/workflow-runtime";
 import {
 	type ProcessedVideoMetadata,

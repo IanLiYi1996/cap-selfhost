@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
-# Build cap-web and media-server images and push them to ECR.
+# Build cap-web, media-server and (optionally) media-tasks images and push them to ECR.
 #
 # cap-web must be built with the real public web URL: NEXT_PUBLIC_WEB_URL is
 # inlined at build time, and share links / embed codes are generated from it.
 # Run this only after `cdk deploy` has produced the App CloudFront domain.
 #
-# Usage: ./scripts/build-images.sh <account-id> <web-repo> <media-repo> <web-url> [whisper-repo]
+# Usage: ./scripts/build-images.sh <account-id> <web-repo> <media-repo> <web-url> [media-tasks-repo]
 set -euo pipefail
 
 ACCOUNT="${1:?account id required}"
 WEB_REPO="${2:?web repo name required}"
 MEDIA_REPO="${3:?media repo name required}"
 WEB_URL="${4:?web url required, eg. https://dxxxx.cloudfront.net}"
-WHISPER_REPO="${5:-}"
+MEDIA_TASKS_REPO="${5:-}"
 REGION="us-east-1"
 REGISTRY="${ACCOUNT}.dkr.ecr.${REGION}.amazonaws.com"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -40,16 +40,16 @@ docker build \
 	"${REPO_ROOT}/apps/media-server"
 docker push "${REGISTRY}/${MEDIA_REPO}:latest"
 
-if [ -n "$WHISPER_REPO" ]; then
-	echo "--- building whisper"
+if [ -n "$MEDIA_TASKS_REPO" ]; then
+	echo "--- building media-tasks"
 	docker build \
-	--platform linux/amd64 \
-		-f "${REPO_ROOT}/apps/whisper-server/Dockerfile" \
-		-t "${REGISTRY}/${WHISPER_REPO}:latest" \
-		"${REPO_ROOT}/apps/whisper-server"
-	docker push "${REGISTRY}/${WHISPER_REPO}:latest"
+		--platform linux/amd64 \
+		-f "${REPO_ROOT}/apps/media-tasks/Dockerfile" \
+		-t "${REGISTRY}/${MEDIA_TASKS_REPO}:latest" \
+		"${REPO_ROOT}/apps/media-tasks"
+	docker push "${REGISTRY}/${MEDIA_TASKS_REPO}:latest"
 else
-	echo "--- skipping whisper (no repo name supplied)"
+	echo "--- skipping media-tasks (no repo name supplied)"
 fi
 
 echo "--- done"

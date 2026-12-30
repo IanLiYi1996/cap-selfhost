@@ -5,11 +5,11 @@ import { Compute } from "./compute.js";
 import { RecoveryCron } from "./cron.js";
 import { Database } from "./database.js";
 import { FrontDoor } from "./frontdoor.js";
+import { MediaTask } from "./media-tasks.js";
 import { Network } from "./network.js";
 import { Registry } from "./registry.js";
 import { AppSecrets } from "./secrets.js";
 import { Storage } from "./storage.js";
-import { WhisperTask } from "./whisper.js";
 
 export class CapStack extends cdk.Stack {
 	constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -55,29 +55,30 @@ export class CapStack extends cdk.Stack {
 			enabled: this.node.tryGetContext("skipTasks") !== "true",
 		});
 
-		const whisper = new WhisperTask(this, "Whisper", {
+		// The ID predates media tasks; changing it would replace its resources.
+		const mediaTask = new MediaTask(this, "Whisper", {
 			vpc: network.vpc,
 			bucket: storage.bucket,
-			repository: registry.whisper,
+			repository: registry.mediaTasks,
 			callerRole: compute.taskRole,
 		});
 
-		// 后置追加，避免 Compute ↔ WhisperTask 的循环引用
+		// 后置追加，避免 Compute ↔ MediaTask 的循环引用
 		compute.webContainer.addEnvironment(
-			"WHISPER_CLUSTER_ARN",
+			"MEDIA_TASK_CLUSTER_ARN",
 			compute.cluster.clusterArn,
 		);
 		compute.webContainer.addEnvironment(
-			"WHISPER_TASK_DEFINITION_ARN",
-			whisper.taskDefinition.taskDefinitionArn,
+			"MEDIA_TASK_DEFINITION_ARN",
+			mediaTask.taskDefinition.taskDefinitionArn,
 		);
 		compute.webContainer.addEnvironment(
-			"WHISPER_SUBNET_IDS",
+			"MEDIA_TASK_SUBNET_IDS",
 			network.vpc.privateSubnets.map((s) => s.subnetId).join(","),
 		);
 		compute.webContainer.addEnvironment(
-			"WHISPER_SECURITY_GROUP_ID",
-			whisper.securityGroup.securityGroupId,
+			"MEDIA_TASK_SECURITY_GROUP_ID",
+			mediaTask.securityGroup.securityGroupId,
 		);
 
 		new cdk.CfnOutput(this, "AppUrl", { value: frontDoor.appUrl });
@@ -105,7 +106,7 @@ export class CapStack extends cdk.Stack {
 			value: registry.mediaServer.repositoryUri,
 		});
 		new cdk.CfnOutput(this, "WhisperRepositoryUri", {
-			value: registry.whisper.repositoryUri,
+			value: registry.mediaTasks.repositoryUri,
 		});
 		new cdk.CfnOutput(this, "CognitoIssuer", { value: auth.issuer });
 		new cdk.CfnOutput(this, "CognitoClientId", {

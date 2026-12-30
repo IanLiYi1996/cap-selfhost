@@ -3,6 +3,8 @@ import { z } from "zod";
 import type { ImageSource } from "@/lib/artifacts/images";
 import { loadStoredImage } from "@/lib/artifacts/storage-images";
 import { formatPlayerTime } from "@/lib/player-time";
+import { CONFIRMED_NAMES_NOTE } from "@/lib/speakers/labels";
+import { withSpeakerNames } from "@/lib/speakers/transcript";
 import { fetchStorageUrl } from "@/lib/storage-fetch";
 import { findMaterial } from "@/lib/video-materials/context";
 import { loadMaterials } from "@/lib/video-materials/materials";
@@ -134,9 +136,8 @@ export function createKnowledgeTools(
 					readText(meeting.bucket, `${ownerId}/${id}/transcription.vtt`),
 					readText(meeting.bucket, visualTimelineKey(ownerId, id)),
 				]);
-				const transcript = vtt
-					? transcriptBetween(parseVttCues(vtt), start, to)
-					: "";
+				const named = vtt ? await withSpeakerNames(id, vtt) : "";
+				const transcript = transcriptBetween(parseVttCues(named), start, to);
 				const screens = (
 					(timelineRaw ? parseVisualTimeline(timelineRaw) : null)?.segments ??
 					[]
@@ -149,7 +150,9 @@ export function createKnowledgeTools(
 					.join("\n");
 				return [
 					`Meeting "${meeting.info.title}" (videoId ${videoId}), ${formatPlayerTime(start)}-${formatPlayerTime(to)}`,
-					"Transcript:",
+					named === (vtt ?? "")
+						? "Transcript:"
+						: `Transcript (${CONFIRMED_NAMES_NOTE}):`,
 					transcript || "(nothing said)",
 					"On screen:",
 					screens || "(no screen descriptions)",

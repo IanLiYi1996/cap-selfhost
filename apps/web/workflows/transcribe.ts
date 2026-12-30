@@ -21,7 +21,7 @@ import {
 } from "@cap/web-domain";
 import { and, count, eq, gte, isNull, lt, or, sql } from "drizzle-orm";
 import { Either, Option, Schema } from "effect";
-import { FatalError, sleep } from "workflow";
+import { FatalError, RetryableError, sleep } from "workflow";
 import { start } from "workflow/api";
 import { isAiGenerationEnabledForUser } from "@/lib/ai-generation-entitlement";
 import {
@@ -38,6 +38,7 @@ import {
 	cutMp3,
 	extractAudioFromUrl,
 	mp3StretchesToWav,
+	transcodeForTranscription,
 } from "@/lib/audio-extract";
 import {
 	isAwsTranscribeConfigured,
@@ -73,6 +74,9 @@ import {
 import { isMediaProcessingSuspended } from "@/lib/media-processing-policy";
 import { planSegmentsAudioExtraction } from "@/lib/segments-audio";
 import { downloadConcatenatedSegments } from "@/lib/segments-audio-download";
+import { queueSpeakerSuggestions } from "@/lib/speakers/queue";
+import { clearSpeakers } from "@/lib/speakers/store";
+import { deleteTranslations } from "@/lib/speakers/transcript";
 import { fetchStorageUrl } from "@/lib/storage-fetch";
 import {
 	correctionRules,
@@ -81,18 +85,44 @@ import {
 } from "@/lib/transcribe-vocabulary-store";
 import { applyCorrections } from "@/lib/transcript-corrections";
 import { fixMisheardWords } from "@/lib/transcript-word-fixes";
-import { ensureVisualTimeline } from "@/lib/video-qa/timeline";
-import { decodeStorageVideo } from "@/lib/video-storage";
+import { isTranscriptionConfigured } from "@/lib/transcription/configured";
 import {
-	isTranscriptionConfigured,
-	isWhisperConfigured,
-	pollWhisperOutput,
-	startWhisperTask,
-	type WhisperWord,
-	whisperOutputKey,
-	whisperPollAttempts,
-	whisperResultToEditResult,
-} from "@/lib/whisper";
+	type ResultStore,
+	runCustomTranscription,
+} from "@/lib/transcription/custom-run";
+import { configFingerprint } from "@/lib/transcription/fingerprint";
+import {
+	joinCharacters,
+	NoSpokenAudioError,
+} from "@/lib/transcription/normalize";
+import { transcribeWithOpenAIService } from "@/lib/transcription/openai-service";
+import {
+	type TranscriptionServiceConfig,
+	type VoiceGatewayMode,
+	vocabularyPrompt,
+} from "@/lib/transcription/service-config";
+import { TranscriptionServiceError } from "@/lib/transcription/service-http";
+import {
+	activeService,
+	readServiceKey,
+	ServiceChangedError,
+} from "@/lib/transcription/service-store";
+import type { VoiceGatewayState } from "@/lib/transcription/voice-gateway";
+import {
+	checkVoiceGatewayRun,
+	finishVoiceGatewayRun,
+	startVoiceGatewayRun,
+} from "@/lib/transcription/voice-gateway-run";
+import {
+	type TranscriptResult,
+	type TranscriptWord,
+	transcriptResultToEditResult,
+} from "@/lib/transcription/words";
+import {
+	ensureVisualTimeline,
+	type VisualTimelineState,
+} from "@/lib/video-qa/timeline";
+import { decodeStorageVideo } from "@/lib/video-storage";
 import { runWorkflowPromise } from "@/lib/workflow-runtime";
 
 interface TranscribeWorkflowPayload {
@@ -224,9 +254,20 @@ export async function transcribeVideoWorkflow(
 			};
 		}
 
-		const backend = await selectTranscriptionBackend();
-		const transcription =
-			backend === "transcribe"
+		const { backend, service } = await selectTranscriptionBackend(
+			videoData.video.orgId,
+		);
+		const transcription = service
+			? await transcribeWithSelectedService(service, {
+					userId,
+					videoId,
+					video: videoData.video,
+					audioFilename: TEMP_AUDIO_FILENAME,
+					language: videoData.aiGenerationLanguage,
+					videoDurationMs,
+					purpose: "transcript",
+				})
+			: backend === "transcribe"
 				? await transcribeWithAwsTranscribe(
 						userId,
 						videoId,
@@ -235,20 +276,11 @@ export async function transcribeVideoWorkflow(
 						videoData.aiGenerationLanguage,
 						videoDurationMs,
 					)
-				: backend === "whisper"
-					? await transcribeWithWhisper(
-							userId,
-							videoId,
-							videoData.video,
-							TEMP_AUDIO_FILENAME,
-							videoData.aiGenerationLanguage,
-							videoDurationMs,
-						)
-					: await transcribeWithAssemblyAI(
-							audioUrl,
-							videoData.aiGenerationLanguage,
-							videoDurationMs,
-						);
+				: await transcribeWithAssemblyAI(
+						audioUrl,
+						videoData.aiGenerationLanguage,
+						videoDurationMs,
+					);
 
 		await saveTranscription(videoId, userId, videoData.video, transcription);
 	} catch (error) {
@@ -308,9 +340,23 @@ export async function backfillEditTranscriptWorkflow(
 			return { success: false };
 		}
 
-		const backend = await selectTranscriptionBackend();
-		const editTranscript =
-			backend === "transcribe"
+		const { backend, service } = await selectTranscriptionBackend(video.orgId);
+		const editTranscript = service
+			? (
+					await transcribeWithSelectedService(service, {
+						userId,
+						videoId,
+						video,
+						audioFilename: EDIT_TRANSCRIPT_TEMP_AUDIO_FILENAME,
+						language: "auto",
+						videoDurationMs:
+							(videoEdit
+								? videoEdit.editSpec.sourceDuration
+								: (video.duration ?? 0)) * 1000,
+						purpose: "edit-transcript",
+					})
+				).editTranscript
+			: backend === "transcribe"
 				? await transcribeEditTranscriptWithAwsTranscribe(
 						userId,
 						videoId,
@@ -320,22 +366,12 @@ export async function backfillEditTranscriptWorkflow(
 							? videoEdit.editSpec.sourceDuration
 							: (video.duration ?? 0),
 					)
-				: backend === "whisper"
-					? await transcribeEditTranscriptWithWhisper(
-							userId,
-							videoId,
-							video,
-							EDIT_TRANSCRIPT_TEMP_AUDIO_FILENAME,
-							videoEdit
-								? videoEdit.editSpec.sourceDuration
-								: (video.duration ?? 0),
-						)
-					: await transcribeEditTranscriptWithAssemblyAI(
-							audioUrl,
-							videoEdit
-								? videoEdit.editSpec.sourceDuration
-								: (video.duration ?? 0),
-						);
+				: await transcribeEditTranscriptWithAssemblyAI(
+						audioUrl,
+						videoEdit
+							? videoEdit.editSpec.sourceDuration
+							: (video.duration ?? 0),
+					);
 		await saveEditTranscriptBackfill(
 			videoId,
 			userId,
@@ -974,12 +1010,21 @@ async function extractAudioFromSegmentsImpl(
 	}
 }
 
-async function selectTranscriptionBackend(): Promise<
-	"transcribe" | "whisper" | "assemblyai"
-> {
+type SelectedBackend =
+	| { backend: "transcribe" | "assemblyai"; service: null }
+	| { backend: "service"; service: TranscriptionServiceConfig };
+
+async function selectTranscriptionBackend(
+	orgId: string | null,
+): Promise<SelectedBackend> {
 	"use step";
-	if (isAwsTranscribeConfigured()) return "transcribe";
-	return isWhisperConfigured() ? "whisper" : "assemblyai";
+
+	const service = await activeService(orgId);
+	if (service) return { backend: "service", service };
+	return {
+		backend: isAwsTranscribeConfigured() ? "transcribe" : "assemblyai",
+		service: null,
+	};
 }
 
 /**
@@ -988,10 +1033,10 @@ async function selectTranscriptionBackend(): Promise<
  * feeds the editor's timing, so it skips the model.
  */
 async function cleanTranscriptWords(
-	words: WhisperWord[],
+	words: TranscriptWord[],
 	video: typeof videos.$inferSelect,
 	purpose: TranscribePurpose,
-): Promise<WhisperWord[]> {
+): Promise<TranscriptWord[]> {
 	const corrected = applyCorrections(words, await correctionRules(video.orgId));
 	if (purpose !== "transcript") return corrected;
 	const started = Date.now();
@@ -1003,6 +1048,299 @@ async function cleanTranscriptWords(
 		`[transcribe] ${video.id}: ${result.fixes} misheard word fix(es) in ${Math.round((Date.now() - started) / 1000)}s`,
 	);
 	return result.words;
+}
+
+async function downloadToTemporaryFile(url: string): Promise<string> {
+	const response = await fetchStorageUrl(url);
+	if (!response.ok) {
+		throw new Error(`Audio download failed: ${response.status}`);
+	}
+	const path = join(tmpdir(), `transcribe-${randomUUID()}.mp3`);
+	await fs.writeFile(path, Buffer.from(await response.arrayBuffer()));
+	return path;
+}
+
+interface ServiceJob {
+	userId: string;
+	videoId: string;
+	video: typeof videos.$inferSelect;
+	audioFilename: string;
+	language: AiGenerationLanguage;
+	videoDurationMs: number;
+	purpose: TranscribePurpose;
+}
+
+const VOICE_GATEWAY_POLL_SECONDS = 15;
+const VOICE_GATEWAY_MAX_WAIT_SECONDS = 4 * 60 * 60;
+// It retries some failures by itself within this time.
+const VOICE_GATEWAY_RECOVERY_SECONDS = 15 * 60;
+
+/** There is no way from here to another service: a failure is a failure. */
+async function transcribeWithSelectedService(
+	service: TranscriptionServiceConfig,
+	job: ServiceJob,
+): Promise<TranscriptionArtifacts> {
+	if (service.kind === "openai")
+		return transcribeWithCustomService(service, job);
+
+	await startVoiceGateway(service, job);
+	let failedSeconds = 0;
+	for (
+		let waited = 0;
+		waited < VOICE_GATEWAY_MAX_WAIT_SECONDS;
+		waited += VOICE_GATEWAY_POLL_SECONDS
+	) {
+		await sleep(`${VOICE_GATEWAY_POLL_SECONDS}s`);
+		const current = await checkVoiceGateway(service, job);
+		if (current.state === "done") return finishVoiceGateway(service, job);
+		if (current.state === "missing") {
+			throw new FatalError("Voice Gateway no longer has this recording");
+		}
+		if (current.state !== "failed") {
+			failedSeconds = 0;
+			continue;
+		}
+		failedSeconds += VOICE_GATEWAY_POLL_SECONDS;
+		if (failedSeconds >= VOICE_GATEWAY_RECOVERY_SECONDS) {
+			throw new FatalError(`Voice Gateway failed: ${current.reason}`);
+		}
+	}
+	throw new FatalError("Voice Gateway did not finish within 4 hours");
+}
+
+const SERVICE_RETRY_MS = 30_000;
+const SERVICE_MAX_RETRY_MS = 30 * 60 * 1000;
+const CLAIM_REFRESH_MS = 5 * 60 * 1000;
+
+/**
+ * Recovery restarts videos that have been PROCESSING without a change for an
+ * hour, which would send the same recording, and its bill, a second time.
+ */
+async function refreshTranscriptionClaim(job: ServiceJob): Promise<void> {
+	// An edit transcript is discarded when its video changes meanwhile.
+	if (job.purpose !== "transcript") return;
+	try {
+		await db()
+			.update(videos)
+			.set({ updatedAt: new Date() })
+			.where(
+				and(
+					eq(videos.id, job.videoId as Video.VideoId),
+					eq(videos.transcriptionStatus, "PROCESSING"),
+					lt(videos.updatedAt, new Date(Date.now() - CLAIM_REFRESH_MS / 2)),
+				),
+			);
+	} catch (error) {
+		console.warn(
+			`[transcribe] Failed to refresh the claim on ${job.videoId}`,
+			error,
+		);
+	}
+}
+
+async function asStep<T>(job: ServiceJob, run: () => Promise<T>): Promise<T> {
+	await refreshTranscriptionClaim(job);
+	const timer = setInterval(
+		() => void refreshTranscriptionClaim(job),
+		CLAIM_REFRESH_MS,
+	);
+	try {
+		return await run();
+	} catch (error) {
+		if (
+			error instanceof NoSpokenAudioError ||
+			error instanceof ServiceChangedError
+		) {
+			throw new FatalError(error.message);
+		}
+		if (error instanceof TranscriptionServiceError) {
+			if (!error.retryable) throw new FatalError(error.message);
+			throw new RetryableError(error.message, {
+				retryAfter: Math.min(
+					error.retryAfterMs ?? SERVICE_RETRY_MS,
+					SERVICE_MAX_RETRY_MS,
+				),
+			});
+		}
+		throw error;
+	} finally {
+		clearInterval(timer);
+	}
+}
+
+/** What every step of one job needs; the key is read when it is used. */
+async function openServiceJob(
+	service: TranscriptionServiceConfig,
+	job: ServiceJob,
+) {
+	const [bucket] = await Storage.getAccessForVideo(
+		decodeStorageVideo(job.video),
+	).pipe(runWorkflowPromise);
+	const folder = `${job.userId}/${job.videoId}`;
+	const prefix = `${folder}/transcription-${job.purpose}/`;
+	const store: ResultStore = {
+		read: async (name) =>
+			Option.getOrNull(
+				await bucket.getObject(prefix + name).pipe(runWorkflowPromise),
+			),
+		write: async (name, body) => {
+			await bucket
+				.putObject(prefix + name, body, { contentType: "application/json" })
+				.pipe(runWorkflowPromise);
+		},
+		remove: async (name) => {
+			await bucket.deleteObject(prefix + name).pipe(runWorkflowPromise);
+		},
+	};
+	const readKey = () => readServiceKey(job.video.orgId, service);
+	return {
+		store,
+		readKey,
+		access: async () => ({
+			baseUrl: service.baseUrl,
+			apiKey: await readKey(),
+		}),
+		fingerprint: configFingerprint(
+			service,
+			job.language,
+			JSON.stringify(job.video.source),
+		),
+		language: job.language === "auto" ? null : job.language,
+		terms: async () =>
+			service.sendVocabulary
+				? vocabularyPrompt(await organizationGlossary(job.video.orgId))
+				: "",
+		withAudio: async <T>(use: (path: string) => Promise<T>): Promise<T> => {
+			const path = await downloadToTemporaryFile(
+				await bucket
+					.getInternalSignedObjectUrl(`${folder}/${job.audioFilename}`)
+					.pipe(runWorkflowPromise),
+			);
+			try {
+				return await use(path);
+			} finally {
+				await fs.rm(path, { force: true });
+			}
+		},
+	};
+}
+
+async function serviceArtifacts(
+	result: TranscriptResult,
+	job: ServiceJob,
+): Promise<TranscriptionArtifacts> {
+	const editTranscript = createEditTranscript(
+		transcriptResultToEditResult({
+			...result,
+			words: await cleanTranscriptWords(
+				joinCharacters(result.words),
+				job.video,
+				job.purpose,
+			),
+		}),
+		job.videoDurationMs > 0
+			? job.videoDurationMs
+			: result.durationSeconds * 1000,
+	);
+	if (editTranscript.words.length === 0) {
+		throw new FatalError("The service returned no words within the recording");
+	}
+	return {
+		vtt: editTranscriptWordsToCaptionVtt(editTranscript.words),
+		editTranscript: serializeEditTranscript(editTranscript),
+	};
+}
+
+async function transcribeWithCustomService(
+	service: TranscriptionServiceConfig,
+	job: ServiceJob,
+): Promise<TranscriptionArtifacts> {
+	"use step";
+
+	return asStep(job, async () => {
+		const started = Date.now();
+		const open = await openServiceJob(service, job);
+		const prompt = await open.terms();
+		const result = await open.withAudio((audioPath) =>
+			runCustomTranscription({
+				config: service,
+				audioPath,
+				fingerprint: open.fingerprint,
+				store: open.store,
+				transcribe: async (audio, durationSeconds) =>
+					transcribeWithOpenAIService({
+						config: service,
+						apiKey: await open.readKey(),
+						audio,
+						durationSeconds,
+						language: open.language,
+						prompt,
+					}),
+			}),
+		);
+		console.log(
+			`[transcribe] ${job.videoId}: custom service finished in ${Math.round((Date.now() - started) / 1000)}s`,
+		);
+		return serviceArtifacts(result, job);
+	});
+}
+
+async function startVoiceGateway(
+	service: TranscriptionServiceConfig,
+	job: ServiceJob,
+): Promise<void> {
+	"use step";
+
+	return asStep(job, async () => {
+		const open = await openServiceJob(service, job);
+		await startVoiceGatewayRun({
+			store: open.store,
+			fingerprint: open.fingerprint,
+			access: open.access,
+			options: {
+				mode: service.model as VoiceGatewayMode,
+				language: open.language,
+				hotwords: await open.terms(),
+			},
+			audio: () =>
+				open.withAudio(async (path) => {
+					const { filePath } = await transcodeForTranscription(path);
+					try {
+						return await fs.readFile(filePath);
+					} finally {
+						await fs.rm(filePath, { force: true });
+					}
+				}),
+		});
+	});
+}
+
+async function checkVoiceGateway(
+	service: TranscriptionServiceConfig,
+	job: ServiceJob,
+): Promise<VoiceGatewayState> {
+	"use step";
+
+	return asStep(job, async () =>
+		checkVoiceGatewayRun(await openServiceJob(service, job)),
+	);
+}
+// One unanswered question should not lose hours of finished work.
+checkVoiceGateway.maxRetries = 20;
+
+async function finishVoiceGateway(
+	service: TranscriptionServiceConfig,
+	job: ServiceJob,
+): Promise<TranscriptionArtifacts> {
+	"use step";
+
+	return asStep(job, async () => {
+		const result = await finishVoiceGatewayRun(
+			await openServiceJob(service, job),
+		);
+		console.log(`[transcribe] ${job.videoId}: Voice Gateway finished`);
+		return serviceArtifacts(result, job);
+	});
 }
 
 async function transcribeWithAwsTranscribe(
@@ -1028,13 +1366,7 @@ async function transcribeWithAwsTranscribe(
 			const url = await bucket
 				.getInternalSignedObjectUrl(inputKey)
 				.pipe(runWorkflowPromise);
-			const response = await fetchStorageUrl(url);
-			if (!response.ok) {
-				throw new Error(`Audio download failed: ${response.status}`);
-			}
-			const path = join(tmpdir(), `transcribe-${randomUUID()}.mp3`);
-			await fs.writeFile(path, Buffer.from(await response.arrayBuffer()));
-			return path;
+			return downloadToTemporaryFile(url);
 		})();
 		return localAudio;
 	};
@@ -1098,7 +1430,7 @@ async function transcribeWithAwsTranscribe(
 	const durationMs =
 		videoDurationMs > 0 ? videoDurationMs : result.durationSeconds * 1000;
 	const editTranscript = createEditTranscript(
-		whisperResultToEditResult({
+		transcriptResultToEditResult({
 			...result,
 			words: await cleanTranscriptWords(result.words, video, purpose),
 		}),
@@ -1128,90 +1460,6 @@ async function transcribeEditTranscriptWithAwsTranscribe(
 		"auto",
 		videoDurationSeconds * 1000,
 		"edit-transcript",
-	);
-	return artifacts.editTranscript;
-}
-
-async function transcribeWithWhisper(
-	userId: string,
-	videoId: string,
-	video: typeof videos.$inferSelect,
-	audioFilename: string,
-	language: AiGenerationLanguage,
-	videoDurationMs: number,
-): Promise<TranscriptionArtifacts> {
-	"use step";
-
-	const bucketName = serverEnv().CAP_AWS_BUCKET;
-	const inputKey = `${userId}/${videoId}/${audioFilename}`;
-	const outputKey = whisperOutputKey(userId, videoId);
-
-	const [bucket] = await Storage.getAccessForVideo(
-		decodeStorageVideo(video),
-	).pipe(runWorkflowPromise);
-
-	// Two independent paths transcribe the same video (early-from-segments and
-	// post-mux), and a step retry starts this over, so without this check every
-	// attempt launched another task racing to write the same object — observed
-	// four at once on one recording, with the last to finish overwriting the
-	// rest. Reuse is safe because the key carries a pipeline version.
-	const existingOutput = await bucket
-		.getObject(outputKey)
-		.pipe(runWorkflowPromise);
-	if (Option.isNone(existingOutput)) {
-		await startWhisperTask({
-			bucket: bucketName,
-			inputKey,
-			outputKey,
-			language,
-		});
-	} else {
-		console.log(
-			`[transcribe] Reusing existing whisper output for ${videoId}, not starting a task`,
-		);
-	}
-
-	const result = await pollWhisperOutput(
-		async () => {
-			const object = await bucket.getObject(outputKey).pipe(runWorkflowPromise);
-			if (Option.isNone(object)) return null;
-			return object.value;
-		},
-		{ attempts: whisperPollAttempts(videoDurationMs) },
-	);
-
-	const durationMs =
-		videoDurationMs > 0 ? videoDurationMs : result.durationSeconds * 1000;
-	const editTranscript = createEditTranscript(
-		whisperResultToEditResult({
-			...result,
-			words: await cleanTranscriptWords(result.words, video, "transcript"),
-		}),
-		durationMs,
-	);
-
-	return {
-		vtt: editTranscriptWordsToCaptionVtt(editTranscript.words),
-		editTranscript: serializeEditTranscript(editTranscript),
-	};
-}
-
-async function transcribeEditTranscriptWithWhisper(
-	userId: string,
-	videoId: string,
-	video: typeof videos.$inferSelect,
-	audioFilename: string,
-	videoDurationSeconds: number,
-): Promise<string> {
-	"use step";
-
-	const artifacts = await transcribeWithWhisper(
-		userId,
-		videoId,
-		video,
-		audioFilename,
-		"auto",
-		videoDurationSeconds * 1000,
 	);
 	return artifacts.editTranscript;
 }
@@ -1317,6 +1565,17 @@ async function saveTranscription(
 	const [bucket] = await Storage.getAccessForVideo(
 		decodeStorageVideo(video),
 	).pipe(runWorkflowPromise);
+
+	// A new pass hands out its letters anew, so the old names could land on
+	// someone else.
+	await clearSpeakers(videoId);
+	await deleteTranslations(bucket, { id: videoId, ownerId: userId }).catch(
+		(error: unknown) =>
+			console.warn(
+				`[transcribe] Failed to remove old translations of ${videoId}`,
+				error,
+			),
+	);
 
 	await bucket
 		.putObject(`${userId}/${videoId}/transcription.vtt`, transcription.vtt, {
@@ -1517,19 +1776,24 @@ async function queueKnowledge(videoId: string): Promise<void> {
 async function queueVisualTimeline(videoId: string): Promise<void> {
 	"use step";
 
+	let state: VisualTimelineState | null = null;
 	try {
 		const [video] = await db()
 			.select()
 			.from(videos)
 			.where(eq(videos.id, videoId as Video.VideoId))
 			.limit(1);
-		if (video) await ensureVisualTimeline(video);
+		if (video) {
+			state = await ensureVisualTimeline(video, { suggestSpeakers: true });
+		}
 	} catch (error) {
 		console.error(
 			`[transcribe] Failed to queue visual timeline for ${videoId}`,
 			error,
 		);
 	}
+	// A started timeline asks for these itself, once it has the frames.
+	if (state !== "started") await queueSpeakerSuggestions(videoId);
 }
 
 async function _markEnhancedAudioProcessing(videoId: string): Promise<void> {

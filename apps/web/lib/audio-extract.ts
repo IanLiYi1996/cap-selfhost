@@ -232,6 +232,64 @@ export async function extractAudioToBuffer(videoUrl: string): Promise<Buffer> {
 	});
 }
 
+/**
+ * What custom transcription services are sent: 16 kHz mono MP3 at 64 kbps.
+ * The input is a local copy because the static FFmpeg cannot open S3 URLs in
+ * the container, and its format is detected because segment audio is stored
+ * as MP4 under an .mp3 name.
+ */
+export async function transcodeForTranscription(
+	inputPath: string,
+): Promise<{ filePath: string; durationSeconds: number }> {
+	const filePath = join(tmpdir(), `transcription-${randomUUID()}.mp3`);
+	const run = (args: string[]) =>
+		new Promise<{ code: number | null; stderr: string }>((resolve, reject) => {
+			const proc = spawn(
+				/*turbopackIgnore: true*/ getFfmpegPath(),
+				["-hide_banner", "-nostats", "-protocol_whitelist", "file", ...args],
+				{ stdio: ["ignore", "ignore", "pipe"], env: ffmpegChildEnv() },
+			);
+			let stderr = "";
+			proc.stderr?.on("data", (data: Buffer) => {
+				stderr = (stderr + data.toString()).slice(-4000);
+			});
+			proc.on("error", reject);
+			proc.on("close", (code) => resolve({ code, stderr }));
+		});
+
+	try {
+		const converted = await run([
+			"-format_whitelist",
+			REMOTE_INPUT_FORMATS,
+			"-i",
+			inputPath,
+			"-vn",
+			"-ac",
+			"1",
+			"-ar",
+			"16000",
+			"-b:a",
+			"64k",
+			"-f",
+			"mp3",
+			"-y",
+			filePath,
+		]);
+		if (converted.code !== 0) {
+			throw new Error(`code ${converted.code}: ${converted.stderr}`);
+		}
+		const probed = await run(["-f", "mp3", "-i", filePath]);
+		const durationSeconds = parseFfmpegDurationSeconds(probed.stderr);
+		if (durationSeconds === null) throw new Error("the output has no duration");
+		return { filePath, durationSeconds };
+	} catch (error) {
+		await fs.rm(filePath, { force: true });
+		throw new Error(
+			`Audio conversion failed: ${error instanceof Error ? error.message : String(error)}`,
+		);
+	}
+}
+
 // For an MP3 this process wrote itself. Reading local files sidesteps HTTPS
 // in the container's static FFmpeg, which fails to open S3 URLs there.
 const LOCAL_MP3_INPUT_ARGS = ["-protocol_whitelist", "file", "-f", "mp3"];

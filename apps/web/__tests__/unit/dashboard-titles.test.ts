@@ -9,6 +9,7 @@ describe("dashboard top bar titles", () => {
 		expect(labels("/dashboard/caps")).toEqual(["My Caps"]);
 		expect(labels("/dashboard/caps/record")).toEqual(["Record a Cap"]);
 		expect(labels("/dashboard/analytics")).toEqual(["Analytics"]);
+		expect(labels("/dashboard/people")).toEqual(["People"]);
 		expect(labels("/dashboard/import")).toEqual(["Import Media"]);
 		expect(labels("/dashboard/admin/loom-migrations")).toEqual([
 			"Migration Queue",

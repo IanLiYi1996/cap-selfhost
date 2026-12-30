@@ -9,6 +9,8 @@ import { eq } from "drizzle-orm";
 import { Option } from "effect";
 import { revalidatePath } from "next/cache";
 import { runPromise } from "@/lib/server";
+import { nameSpeakers, restoreSpeakerLabels } from "@/lib/speakers/labels";
+import { loadSpeakerNames } from "@/lib/speakers/store";
 import { updateVttEntryText } from "@/lib/transcript-vtt";
 import { decodeStorageVideo } from "@/lib/video-storage";
 
@@ -61,10 +63,17 @@ export async function editTranscriptEntry(
 		if (Option.isNone(vttContent))
 			return { success: false, message: "Transcript file not found" };
 
-		const { content: updatedVttContent, updated } = updateVttEntryText(
-			vttContent.value,
+		const names = await loadSpeakerNames(videoId);
+		const { content: edited, updated } = updateVttEntryText(
+			nameSpeakers(vttContent.value, names),
 			entryId,
 			newText,
+		);
+		// Names shown in the editor go back to labels before they are stored.
+		const updatedVttContent = restoreSpeakerLabels(
+			edited,
+			vttContent.value,
+			names,
 		);
 		if (!updated) {
 			return { success: false, message: "Transcript entry not found" };

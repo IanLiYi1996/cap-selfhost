@@ -474,6 +474,43 @@ export const integrationInstallations = mysqlTable(
 	}),
 );
 
+export type TranscriptionServiceTest = {
+	testedAt: string;
+	passed: boolean;
+	wordTimes: boolean;
+	speakers: boolean;
+	punctuation: boolean;
+	seconds: number;
+	text: string;
+	error: string | null;
+	fingerprint: string;
+};
+
+export const organizationTranscriptionServices = mysqlTable(
+	"organization_transcription_services",
+	{
+		organizationId: nanoId("organizationId")
+			.notNull()
+			.$type<Organisation.OrganisationId>(),
+		kind: varchar("kind", {
+			length: 32,
+			enum: ["openai", "voice-gateway"],
+		}).notNull(),
+		active: boolean("active").notNull().default(false),
+		baseUrl: varchar("baseUrl", { length: 1024 }).notNull(),
+		model: varchar("model", { length: 255 }).notNull(),
+		encryptedApiKey: encryptedTextNullable("encryptedApiKey"),
+		maxUploadMb: int("maxUploadMb").notNull(),
+		maxChunkMinutes: int("maxChunkMinutes"),
+		sendVocabulary: boolean("sendVocabulary").notNull(),
+		lastTest: json("lastTest").$type<TranscriptionServiceTest>(),
+		updatedByUserId: nanoId("updatedByUserId").notNull().$type<User.UserId>(),
+		createdAt: timestamp("createdAt").notNull().defaultNow(),
+		updatedAt: timestamp("updatedAt").notNull().defaultNow().onUpdateNow(),
+	},
+	(table) => [primaryKey({ columns: [table.organizationId, table.kind] })],
+);
+
 export type OrganizationJoinRequestStatus =
 	| "pending"
 	| "approved"
@@ -767,6 +804,106 @@ export const videoEdits = mysqlTable("video_edits", {
 	sourceKey: varchar("sourceKey", { length: 512 }).notNull(),
 	editSpec: json("editSpec").notNull().$type<VideoEditSpec>(),
 	createdAt: timestamp("createdAt").notNull().defaultNow(),
+	updatedAt: timestamp("updatedAt").notNull().defaultNow().onUpdateNow(),
+});
+
+/** People a user has named in recordings, private to that user. */
+export const knownPeople = mysqlTable(
+	"known_people",
+	{
+		id: nanoId("id").notNull().primaryKey(),
+		ownerId: nanoId("ownerId").notNull().$type<User.UserId>(),
+		name: varchar("name", { length: 80 }).notNull(),
+		/** Other ways the name is written, such as in a meeting app. */
+		aliases: json("aliases").notNull().$type<string[]>(),
+		/** Set once the owner has this person's consent to keep their voice. */
+		voiceConsentAt: timestamp("voiceConsentAt"),
+		createdAt: timestamp("createdAt").notNull().defaultNow(),
+		updatedAt: timestamp("updatedAt").notNull().defaultNow().onUpdateNow(),
+	},
+	(table) => [index("known_people_owner_idx").on(table.ownerId)],
+);
+
+/** Who a transcript label is, as confirmed by the video's owner. */
+export const videoSpeakerNames = mysqlTable(
+	"video_speaker_names",
+	{
+		videoId: nanoId("videoId")
+			.notNull()
+			.$type<Video.VideoId>()
+			.references(() => videos.id, { onDelete: "cascade" }),
+		label: varchar("label", { length: 16 }).notNull(),
+		personId: nanoId("personId").notNull(),
+		/** Encrypted, and only for a person with `voiceConsentAt`. */
+		voiceprint: text("voiceprint"),
+		voiceModel: varchar("voiceModel", { length: 64 }),
+	},
+	(table) => [
+		primaryKey({ columns: [table.videoId, table.label] }),
+		index("video_speaker_names_person_idx").on(table.personId),
+	],
+);
+
+/** A voice given on its own, for somebody not heard in a recording yet. */
+export const personVoiceUploads = mysqlTable(
+	"person_voice_uploads",
+	{
+		id: nanoId("id").notNull().primaryKey(),
+		personId: nanoId("personId")
+			.notNull()
+			.references(() => knownPeople.id, { onDelete: "cascade" }),
+		status: varchar("status", {
+			length: 16,
+			enum: ["processing", "ready", "failed"],
+		}).notNull(),
+		/** Why it failed. */
+		reason: varchar("reason", {
+			length: 16,
+			enum: ["short", "mixed", "unreadable", "error"],
+		}),
+		/** Encrypted. */
+		voiceprint: text("voiceprint"),
+		voiceModel: varchar("voiceModel", { length: 64 }),
+		createdAt: timestamp("createdAt").notNull().defaultNow(),
+	},
+	(table) => [index("person_voice_uploads_person_idx").on(table.personId)],
+);
+
+export type SpeakerSuggestion = {
+	label: string;
+	level: "likely" | "maybe";
+	candidates: string[];
+	/** Seconds into the recording. */
+	evidence: { kind: "screen" | "conversation" | "voice"; at: number }[];
+};
+
+export const videoSpeakerSuggestions = mysqlTable("video_speaker_suggestions", {
+	videoId: nanoId("videoId")
+		.notNull()
+		.primaryKey()
+		.$type<Video.VideoId>()
+		.references(() => videos.id, { onDelete: "cascade" }),
+	/** `cleared`: an edit removed names that no longer fit. */
+	status: varchar("status", {
+		length: 16,
+		enum: ["running", "ready", "failed", "cleared"],
+	}).notNull(),
+	suggestions: json("suggestions").notNull().$type<SpeakerSuggestion[]>(),
+	participants: json("participants").notNull().$type<string[]>(),
+	/** What the owner said no to, so that it is not suggested again. */
+	dismissed: json("dismissed").$type<{ label: string; name: string }[]>(),
+	/** The run that may finish; one that was given up on may not. */
+	runId: nanoIdNullable("runId"),
+	startedAt: timestamp("startedAt").notNull(),
+	updatedAt: timestamp("updatedAt").notNull().defaultNow().onUpdateNow(),
+});
+
+/** A user's search through their recordings for voices they know. */
+export const voiceSearches = mysqlTable("voice_searches", {
+	ownerId: nanoId("ownerId").notNull().primaryKey().$type<User.UserId>(),
+	runId: nanoId("runId").notNull(),
+	/** Recordings still to listen to. */
+	remaining: int("remaining").notNull(),
 	updatedAt: timestamp("updatedAt").notNull().defaultNow().onUpdateNow(),
 });
 

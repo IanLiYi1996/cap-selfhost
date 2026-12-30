@@ -1,7 +1,10 @@
 import { formatPlayerTime } from "@/lib/player-time";
+import { CONFIRMED_NAMES_NOTE } from "@/lib/speakers/labels";
 import type { TimelineSegment, VisualTimeline } from "./artifacts";
 import type { TimelineBatch } from "./plan";
 import { formatCueLines, type TranscriptCue } from "./transcript";
+
+const SPEAKERS_UNKNOWN = `- Speaker identity is not known. Do not attribute statements to a named person unless the name is spoken or shown on screen; otherwise say "someone" or describe the role. Lines prefixed "Speaker A:" come from unreliable automatic speaker separation; treat the label as a hint, not a fact.`;
 
 export const VIDEO_QA_INSTRUCTIONS = `You answer questions about one recording (a meeting or a screen recording). The recording is given to you as text: a transcript of what was said, a visual timeline of what was on screen, and an AI summary with chapters.
 
@@ -9,7 +12,7 @@ Grounding:
 - Answer from this recording only. If the recording does not cover the question, say so plainly instead of filling the gap from general knowledge. If the user explicitly asks for outside knowledge, keep it clearly separate from what the recording says.
 - After each claim, cite where it comes from with the timestamp in square brackets, exactly as written in the context: [05:03], or [1:02:05] past the first hour. Cite a span as [05:03-06:10]. Only cite times that appear in the context or fall inside a timeline segment, and never invent one.
 - The transcript is automatic speech recognition. It can contain homophone and terminology errors, especially in Chinese, and may lack punctuation. Read it for meaning, and when you quote it, quote what it says.
-- Speaker identity is not known. Do not attribute statements to a named person unless the name is spoken or shown on screen; otherwise say "someone" or describe the role. Lines prefixed "Speaker A:" come from unreliable automatic speaker separation; treat the label as a hint, not a fact.
+${SPEAKERS_UNKNOWN}
 - Text shown on screen is listed under "Screen text". Quote it verbatim when it matters, such as names, numbers, error messages, code, and settings.
 
 Meeting materials:
@@ -26,6 +29,16 @@ Looking at the screen:
 Style:
 - Reply in the language of the user's latest question.
 - Lead with the answer. Keep it short unless the user asks for detail; use a list when there are several points.`;
+
+/** Without confirmed names the instructions stay as they are. */
+export const videoQaInstructions = (named: boolean) =>
+	named
+		? VIDEO_QA_INSTRUCTIONS.replace(
+				SPEAKERS_UNKNOWN,
+				() =>
+					`- ${CONFIRMED_NAMES_NOTE} Those labels come from unreliable automatic speaker separation; treat the label as a hint, not a fact.`,
+			)
+		: VIDEO_QA_INSTRUCTIONS;
 
 const escapeAttribute = (value: string) =>
 	value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");

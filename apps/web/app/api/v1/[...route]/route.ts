@@ -223,6 +223,9 @@ import {
 	isDisallowedS3Endpoint,
 	publicOnlyS3Agents,
 } from "@/lib/s3-endpoint-policy";
+import { nameSpeakers, restoreSpeakerLabels } from "@/lib/speakers/labels";
+import { loadSpeakerNames } from "@/lib/speakers/store";
+import { withSpeakerNames } from "@/lib/speakers/transcript";
 import {
 	shouldRefuseTorExit,
 	TOR_EXIT_REFUSAL_MESSAGE,
@@ -1040,12 +1043,15 @@ const readTranscript = Effect.fn("Agent.readTranscript")(function* (
 			"Transcript content is not available yet",
 		);
 	}
-	const cues = parseAgentVtt(object.value);
+	const vtt = yield* Effect.promise(() =>
+		withSpeakerNames(video.id, object.value),
+	);
+	const cues = parseAgentVtt(vtt);
 	return {
-		vtt: object.value,
+		vtt,
 		cues,
 		text: transcriptTextFromCues(cues),
-		revision: agentTranscriptRevision(object.value),
+		revision: agentTranscriptRevision(vtt),
 	};
 });
 
@@ -8134,7 +8140,13 @@ const AgentManagementHandlersLive = HttpApiBuilder.group(
 						const storage = yield* Storage;
 						const [bucket] = yield* storage.getAccessForVideo(video);
 						const transcriptKey = `${video.ownerId}/${path.id}/transcription.vtt`;
-						const desiredRevision = agentTranscriptRevision(normalized.vtt);
+						// Callers read and send names; storage keeps the labels.
+						const names = yield* Effect.promise(() =>
+							loadSpeakerNames(path.id),
+						);
+						const desiredRevision = agentTranscriptRevision(
+							nameSpeakers(normalized.vtt, names),
+						);
 						const response = yield* runAgentMutation({
 							principal,
 							operation: "replace_transcript",
@@ -8165,7 +8177,9 @@ const AgentManagementHandlersLive = HttpApiBuilder.group(
 									bucket.getObject(transcriptKey),
 								);
 								if (Option.isNone(object)) return { state: "not_found" };
-								const currentRevision = agentTranscriptRevision(object.value);
+								const currentRevision = agentTranscriptRevision(
+									nameSpeakers(object.value, names),
+								);
 								if (
 									currentRevision !== payload.expectedRevision &&
 									currentRevision !== desiredRevision
@@ -8174,9 +8188,11 @@ const AgentManagementHandlersLive = HttpApiBuilder.group(
 								}
 								if (currentRevision !== desiredRevision) {
 									await Effect.runPromise(
-										bucket.putObject(transcriptKey, normalized.vtt, {
-											contentType: "text/vtt",
-										}),
+										bucket.putObject(
+											transcriptKey,
+											restoreSpeakerLabels(normalized.vtt, object.value, names),
+											{ contentType: "text/vtt" },
+										),
 									);
 								}
 								const now = new Date();

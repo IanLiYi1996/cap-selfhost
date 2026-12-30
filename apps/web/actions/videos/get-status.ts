@@ -14,7 +14,7 @@ import {
 } from "@/lib/desktop-segments-finalization";
 import { startAiGeneration } from "@/lib/generate-ai";
 import * as EffectRuntime from "@/lib/server";
-import { isTranscriptionConfigured } from "@/lib/whisper";
+import { isTranscriptionConfigured } from "@/lib/transcription/configured";
 import { transcribeVideo } from "../../lib/transcribe";
 import { isAiGenerationEnabled } from "../../utils/flags";
 

@@ -389,10 +389,10 @@ function createServerEnv() {
 
 			/// Batch transcription backend for self-hosted deployments
 			TRANSCRIPTION_BACKEND: z
-				.enum(["whisper", "transcribe"])
+				.enum(["transcribe"])
 				.optional()
 				.describe(
-					"'transcribe' sends batch transcription to Amazon Transcribe in this account; otherwise the Whisper task runs it when configured",
+					"'transcribe' sends batch transcription to Amazon Transcribe in this account; otherwise AssemblyAI runs it when ASSEMBLY_API_KEY is set",
 				),
 			TRANSCRIBE_LANGUAGE_OPTIONS: z
 				.string()
@@ -430,14 +430,14 @@ function createServerEnv() {
 				.describe(
 					"'aws-transcribe' runs instant-mode live transcription through Amazon Transcribe Streaming on the media server (needs LIVE_TRANSCRIBE_RUNNER=media-server); otherwise AssemblyAI",
 				),
-			/// Whisper transcription (self-hosted, run as an on-demand ECS task)
-			WHISPER_CLUSTER_ARN: z.string().optional(),
-			WHISPER_TASK_DEFINITION_ARN: z.string().optional(),
-			WHISPER_SUBNET_IDS: z
+			/// Keyframe extraction and page rendering, run as an on-demand ECS task
+			MEDIA_TASK_CLUSTER_ARN: z.string().optional(),
+			MEDIA_TASK_DEFINITION_ARN: z.string().optional(),
+			MEDIA_TASK_SUBNET_IDS: z
 				.string()
 				.optional()
-				.describe("Comma-separated private subnet ids for the whisper task"),
-			WHISPER_SECURITY_GROUP_ID: z.string().optional(),
+				.describe("Comma-separated private subnet ids for the media task"),
+			MEDIA_TASK_SECURITY_GROUP_ID: z.string().optional(),
 
 			/// Ignore
 			NODE_ENV: z.string(),
