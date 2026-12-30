@@ -8,6 +8,7 @@ import type { Video } from "@cap/web-domain";
 import { eq } from "drizzle-orm";
 import { Effect, Exit, Option } from "effect";
 import { isAiConfigured } from "@/lib/ai/provider";
+import { currentAiStatus } from "@/lib/ai-generation-status";
 import {
 	isRetryableDesktopSegmentsFinalizationError,
 	queueDesktopSegmentsFinalization,
@@ -69,6 +70,7 @@ export async function getVideoStatus(
 	if (!video) return { success: false, reason: "not_found" };
 
 	const metadata: VideoMetadata = (video.metadata as VideoMetadata) || {};
+	const aiGenerationStatus = currentAiStatus(video);
 
 	if (!video.transcriptionStatus && isTranscriptionConfigured()) {
 		const activeUpload = await db()
@@ -101,8 +103,7 @@ export async function getVideoStatus(
 
 			return {
 				transcriptionStatus: null,
-				aiGenerationStatus:
-					(metadata.aiGenerationStatus as AiGenerationStatus) || null,
+				aiGenerationStatus,
 				name: video.name,
 				aiTitle: metadata.aiTitle || null,
 				summary: metadata.summary || null,
@@ -123,8 +124,7 @@ export async function getVideoStatus(
 
 			return {
 				transcriptionStatus: "PROCESSING",
-				aiGenerationStatus:
-					(metadata.aiGenerationStatus as AiGenerationStatus) || null,
+				aiGenerationStatus,
 				name: video.name,
 				aiTitle: metadata.aiTitle || null,
 				summary: metadata.summary || null,
@@ -137,8 +137,7 @@ export async function getVideoStatus(
 			);
 			return {
 				transcriptionStatus: "ERROR",
-				aiGenerationStatus:
-					(metadata.aiGenerationStatus as AiGenerationStatus) || null,
+				aiGenerationStatus,
 				name: video.name,
 				aiTitle: metadata.aiTitle || null,
 				summary: metadata.summary || null,
@@ -151,8 +150,7 @@ export async function getVideoStatus(
 	if (video.transcriptionStatus === "ERROR") {
 		return {
 			transcriptionStatus: "ERROR",
-			aiGenerationStatus:
-				(metadata.aiGenerationStatus as AiGenerationStatus) || null,
+			aiGenerationStatus,
 			name: video.name,
 			aiTitle: metadata.aiTitle || null,
 			summary: metadata.summary || null,
@@ -163,7 +161,7 @@ export async function getVideoStatus(
 
 	const shouldTriggerAiGeneration =
 		video.transcriptionStatus === "COMPLETE" &&
-		!metadata.aiGenerationStatus &&
+		!aiGenerationStatus &&
 		!metadata.summary &&
 		isAiConfigured();
 
@@ -212,8 +210,7 @@ export async function getVideoStatus(
 	return {
 		transcriptionStatus:
 			(video.transcriptionStatus as TranscriptionStatus) || null,
-		aiGenerationStatus:
-			(metadata.aiGenerationStatus as AiGenerationStatus) || null,
+		aiGenerationStatus,
 		name: video.name,
 		aiTitle: metadata.aiTitle || null,
 		summary: metadata.summary || null,

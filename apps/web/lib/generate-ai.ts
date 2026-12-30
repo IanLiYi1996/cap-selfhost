@@ -5,6 +5,7 @@ import type { Video } from "@cap/web-domain";
 import { and, eq, sql } from "drizzle-orm";
 import { start } from "workflow/api";
 import { isAiConfigured } from "@/lib/ai/provider";
+import { currentAiStatus } from "@/lib/ai-generation-status";
 import { generateAiWorkflow } from "@/workflows/generate-ai";
 
 type GenerateAiResult = {
@@ -94,10 +95,8 @@ export async function startAiGeneration(
 
 	const metadata = (video.metadata as VideoMetadata) || {};
 
-	if (
-		metadata.aiGenerationStatus === "PROCESSING" ||
-		metadata.aiGenerationStatus === "QUEUED"
-	) {
+	const status = currentAiStatus(video);
+	if (status === "PROCESSING" || status === "QUEUED") {
 		return {
 			success: true,
 			message: "AI generation already in progress",

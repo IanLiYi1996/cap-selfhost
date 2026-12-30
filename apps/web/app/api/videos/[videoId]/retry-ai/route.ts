@@ -6,6 +6,7 @@ import type { VideoMetadata } from "@cap/database/types";
 import type { Video } from "@cap/web-domain";
 import { eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
+import { currentAiStatus } from "@/lib/ai-generation-status";
 import { startAiGeneration } from "@/lib/generate-ai";
 import {
 	PROCESSING_RETRY_RATE_MESSAGE,
@@ -59,18 +60,19 @@ export async function POST(
 		}
 
 		const metadata = (video.metadata as VideoMetadata) || {};
+		const status = currentAiStatus(video);
 
 		// The owner can ask for a new summary of a finished one (after the
 		// summary prompts or the organization's vocabulary changed).
 		const regenerate =
 			new URL(request.url).searchParams.get("regenerate") === "1" &&
-			metadata.aiGenerationStatus === "COMPLETE";
+			status === "COMPLETE";
 		const canRetry =
 			regenerate ||
-			!metadata.aiGenerationStatus ||
-			metadata.aiGenerationStatus === "ERROR" ||
-			metadata.aiGenerationStatus === "SKIPPED" ||
-			(metadata.aiGenerationStatus === "COMPLETE" &&
+			!status ||
+			status === "ERROR" ||
+			status === "SKIPPED" ||
+			(status === "COMPLETE" &&
 				metadata.summary === LEGACY_AI_SUMMARY_FALLBACK);
 
 		if (!canRetry) {
@@ -78,7 +80,7 @@ export async function POST(
 				{
 					error:
 						"AI generation is already in progress or completed. Cannot retry.",
-					aiGenerationStatus: metadata.aiGenerationStatus,
+					aiGenerationStatus: status,
 				},
 				{ status: 400 },
 			);

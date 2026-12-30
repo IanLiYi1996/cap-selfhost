@@ -138,6 +138,24 @@ describe("startAiGeneration", () => {
 		expect(mockStart).not.toHaveBeenCalled();
 	});
 
+	it("starts again after a run that never finished, but not during one", async () => {
+		const running = {
+			...video,
+			metadata: { aiGenerationStatus: "PROCESSING" },
+		};
+		mockDb
+			.mockReturnValueOnce(makeSelectChain(running))
+			.mockReturnValueOnce(makeUpdateChain(1));
+		const { startAiGeneration } = await import("@/lib/generate-ai");
+		await startAiGeneration("video-1" as never, "user-1");
+		expect(mockStart).toHaveBeenCalledTimes(1);
+		mockDb.mockReturnValueOnce(
+			makeSelectChain({ ...running, updatedAt: new Date() }),
+		);
+		await startAiGeneration("video-1" as never, "user-1");
+		expect(mockStart).toHaveBeenCalledTimes(1);
+	});
+
 	it("marks only the queued generation as errored when start fails", async () => {
 		mockDb
 			.mockReturnValueOnce(makeSelectChain(video))

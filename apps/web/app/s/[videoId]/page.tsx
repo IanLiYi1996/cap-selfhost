@@ -44,6 +44,7 @@ import {
 } from "@/app/(org)/dashboard/dashboard-data";
 import { getUser } from "@/app/utils/auth";
 import { isAiConfigured } from "@/lib/ai/provider";
+import { currentAiStatus } from "@/lib/ai-generation-status";
 import { completeDesktopSegmentsManifestAndQueue } from "@/lib/desktop-segments-recovery";
 import { isEarlyInstantPlaybackEnabled } from "@/lib/early-instant-playback";
 import { isVideoOverFreePlanDuration } from "@/lib/free-plan-measure";
@@ -1101,7 +1102,7 @@ async function AuthorizedContent({
 			}),
 		);
 	}
-	const aiGenerationStatus = metadata.aiGenerationStatus || null;
+	const aiGenerationStatus = currentAiStatus(video);
 
 	const initialAiData = {
 		title: metadata.aiTitle || null,

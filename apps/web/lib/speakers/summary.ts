@@ -4,6 +4,7 @@ import type { VideoMetadata } from "@cap/database/types";
 import type { User, Video } from "@cap/web-domain";
 import { and, eq, sql } from "drizzle-orm";
 import { isAiConfigured } from "@/lib/ai/provider";
+import { currentAiStatus } from "@/lib/ai-generation-status";
 import { startAiGeneration } from "@/lib/generate-ai";
 import { type SpeakerNames, updateNamesInText } from "@/lib/speakers/labels";
 import { isAiGenerationEnabled } from "@/utils/flags";
@@ -96,7 +97,7 @@ export async function updateSummaryForNames(
 	const loaded = await readVideo(id);
 	if (!loaded) return "unavailable";
 	const { metadata } = loaded;
-	const status = metadata.aiGenerationStatus;
+	const status = currentAiStatus(loaded.video);
 	if (status === "QUEUED" || status === "PROCESSING") return "busy";
 
 	if (metadata.summaryManuallyEdited) {

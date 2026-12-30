@@ -8,6 +8,7 @@ import { Policy, type Video } from "@cap/web-domain";
 import { eq } from "drizzle-orm";
 import { Effect, Exit } from "effect";
 import type { NextRequest } from "next/server";
+import { currentAiStatus } from "@/lib/ai-generation-status";
 import { startAiGeneration } from "@/lib/generate-ai";
 import {
 	PROCESSING_RETRY_RATE_MESSAGE,
@@ -60,6 +61,7 @@ export async function GET(request: NextRequest) {
 
 		const video = result[0];
 		const metadata: VideoMetadata = (video.metadata as VideoMetadata) || {};
+		const status = currentAiStatus(video);
 
 		if (metadata.summary || metadata.chapters) {
 			console.log(
@@ -71,16 +73,13 @@ export async function GET(request: NextRequest) {
 					title: metadata.aiTitle ?? null,
 					summary: metadata.summary ?? null,
 					chapters: metadata.chapters ?? null,
-					aiGenerationStatus: metadata.aiGenerationStatus ?? null,
+					aiGenerationStatus: status,
 				},
 				{ status: 200 },
 			);
 		}
 
-		if (
-			metadata.aiGenerationStatus === "PROCESSING" ||
-			metadata.aiGenerationStatus === "QUEUED"
-		) {
+		if (status === "PROCESSING" || status === "QUEUED") {
 			console.log(
 				`[AI API] AI processing already in progress for video ${videoId}`,
 			);
@@ -88,15 +87,13 @@ export async function GET(request: NextRequest) {
 				{
 					processing: true,
 					message: "AI metadata generation in progress",
-					aiGenerationStatus: metadata.aiGenerationStatus,
+					aiGenerationStatus: status,
 				},
 				{ status: 200 },
 			);
 		}
 
-		const canRetry =
-			metadata.aiGenerationStatus === "ERROR" ||
-			metadata.aiGenerationStatus === "SKIPPED";
+		const canRetry = status === "ERROR" || status === "SKIPPED";
 
 		if (!canRetry) {
 			return Response.json(
@@ -104,7 +101,7 @@ export async function GET(request: NextRequest) {
 					processing: false,
 					message:
 						"AI generation is not available for retry. Generation is triggered automatically when transcription completes.",
-					aiGenerationStatus: metadata.aiGenerationStatus ?? null,
+					aiGenerationStatus: status,
 				},
 				{ status: 200 },
 			);
@@ -115,7 +112,7 @@ export async function GET(request: NextRequest) {
 				{
 					processing: false,
 					message: "Only the video owner can retry AI generation",
-					aiGenerationStatus: metadata.aiGenerationStatus ?? null,
+					aiGenerationStatus: status,
 				},
 				{ status: 403 },
 			);
@@ -126,7 +123,7 @@ export async function GET(request: NextRequest) {
 				{
 					processing: false,
 					message: "Retry AI generation from Cap",
-					aiGenerationStatus: metadata.aiGenerationStatus ?? null,
+					aiGenerationStatus: status,
 				},
 				{ status: 403 },
 			);
@@ -137,7 +134,7 @@ export async function GET(request: NextRequest) {
 				{
 					processing: false,
 					message: `Cannot generate AI metadata - transcription status: ${video.transcriptionStatus || "unknown"}`,
-					aiGenerationStatus: metadata.aiGenerationStatus ?? null,
+					aiGenerationStatus: status,
 				},
 				{ status: 200 },
 			);
@@ -172,7 +169,7 @@ export async function GET(request: NextRequest) {
 				{
 					processing: false,
 					message: PROCESSING_RETRY_RATE_MESSAGE,
-					aiGenerationStatus: metadata.aiGenerationStatus ?? null,
+					aiGenerationStatus: status,
 				},
 				{ status: 429 },
 			);

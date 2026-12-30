@@ -17,6 +17,7 @@ import {
 	validateAiContent,
 } from "@/lib/ai-content";
 import { isAiGenerationEnabledForUser } from "@/lib/ai-generation-entitlement";
+import { currentAiStatus } from "@/lib/ai-generation-status";
 
 const chapterSchema = z.object({
 	title: z.string().max(MAX_CHAPTER_TITLE_LENGTH),
@@ -69,6 +70,7 @@ export async function editAiContent(
 					metadata: videos.metadata,
 					duration: videos.duration,
 					transcriptionStatus: videos.transcriptionStatus,
+					updatedAt: videos.updatedAt,
 				})
 				.from(videos)
 				.where(and(eq(videos.id, videoId), eq(videos.ownerId, user.id)))
@@ -80,10 +82,11 @@ export async function editAiContent(
 				};
 			}
 			const metadata = video.metadata ?? {};
+			const status = currentAiStatus(video);
 			if (
 				video.transcriptionStatus === "PROCESSING" ||
-				metadata.aiGenerationStatus === "QUEUED" ||
-				metadata.aiGenerationStatus === "PROCESSING"
+				status === "QUEUED" ||
+				status === "PROCESSING"
 			) {
 				return {
 					success: false,

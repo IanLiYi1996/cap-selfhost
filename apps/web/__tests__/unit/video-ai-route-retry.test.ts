@@ -80,6 +80,7 @@ const request = (headers: Record<string, string> = {}) =>
 const videoWithStatus = (aiGenerationStatus: string) => ({
 	id: "video-1",
 	ownerId: "owner-1",
+	updatedAt: new Date(),
 	transcriptionStatus: "COMPLETE",
 	metadata: { aiGenerationStatus },
 });
