@@ -1,0 +1,20 @@
+[project]
+name = "cap-media-tasks"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = [
+	"boto3>=1.35.0",
+	"numpy>=2.0",
+	"pymupdf>=1.26",
+	"sherpa-onnx==2.0.4",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0.0"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["src"]

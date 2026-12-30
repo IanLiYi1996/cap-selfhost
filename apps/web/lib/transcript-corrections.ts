@@ -1,5 +1,5 @@
 import { appendFragment } from "@/lib/text-join";
-import type { WhisperWord } from "@/lib/whisper";
+import type { TranscriptWord } from "@/lib/transcription/words";
 
 /**
  * An organization's fixes for words recognition keeps getting wrong, one
@@ -90,9 +90,9 @@ function atBoundary(text: string, start: number, end: number) {
  * each position the longest rule wins.
  */
 export function applyCorrections(
-	words: WhisperWord[],
+	words: TranscriptWord[],
 	rules: CorrectionRule[],
-): WhisperWord[] {
+): TranscriptWord[] {
 	if (rules.length === 0 || words.length === 0) return words;
 
 	let text = "";
@@ -115,7 +115,7 @@ export function applyCorrections(
 	const folded = text.toLowerCase();
 	const lower = folded.length === text.length ? folded : text;
 	const sorted = [...rules].sort((a, b) => b.wrong.length - a.wrong.length);
-	const result: WhisperWord[] = [];
+	const result: TranscriptWord[] = [];
 	let nextWord = 0;
 	let position = 0;
 	while (position < text.length) {
@@ -135,9 +135,9 @@ export function applyCorrections(
 			continue;
 		}
 
-		while (nextWord < first) result.push(words[nextWord++] as WhisperWord);
-		const firstWord = words[first] as WhisperWord;
-		const lastWord = words[last] as WhisperWord;
+		while (nextWord < first) result.push(words[nextWord++] as TranscriptWord);
+		const firstWord = words[first] as TranscriptWord;
+		const lastWord = words[last] as TranscriptWord;
 		const prefix = firstWord.text.slice(0, position - (wordStart[first] ?? 0));
 		const suffix = lastWord.text.slice(end - (wordStart[last] ?? 0));
 		result.push({
@@ -149,6 +149,7 @@ export function applyCorrections(
 		// The rest of the last word was carried over whole; continue after it.
 		position = (wordStart[last] ?? 0) + lastWord.text.length;
 	}
-	while (nextWord < words.length) result.push(words[nextWord++] as WhisperWord);
+	while (nextWord < words.length)
+		result.push(words[nextWord++] as TranscriptWord);
 	return result;
 }

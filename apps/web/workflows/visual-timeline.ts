@@ -10,6 +10,8 @@ import { Option } from "effect";
 import { getAiModel } from "@/lib/ai/provider";
 import { runWithAiProviders } from "@/lib/ai/run";
 import { queueKnowledgeIndex } from "@/lib/knowledge/queue";
+import { startMediaTask } from "@/lib/media-tasks";
+import { queueSpeakerSuggestions } from "@/lib/speakers/queue";
 import { fetchStorageUrl } from "@/lib/storage-fetch";
 import {
 	framesIndexKey,
@@ -29,12 +31,13 @@ import {
 import { buildBatchPrompt, TIMELINE_INSTRUCTIONS } from "@/lib/video-qa/prompt";
 import { parseVttCues, transcriptBetween } from "@/lib/video-qa/transcript";
 import { decodeStorageVideo } from "@/lib/video-storage";
-import { startWhisperTask } from "@/lib/whisper";
 import { runWorkflowPromise } from "@/lib/workflow-runtime";
 
 interface VisualTimelinePayload {
 	videoId: string;
 	userId: string;
+	/** Set by a new transcription; the frames then help name its speakers. */
+	suggestSpeakers?: boolean;
 }
 
 type PreparedFrames =
@@ -48,7 +51,7 @@ const DESCRIBE_MAX_OUTPUT_TOKENS = 4000;
 export async function visualTimelineWorkflow(payload: VisualTimelinePayload) {
 	"use workflow";
 
-	const { videoId, userId } = payload;
+	const { videoId, userId, suggestSpeakers } = payload;
 
 	try {
 		const prepared = await prepareFrames(videoId, userId);
@@ -68,7 +71,14 @@ export async function visualTimelineWorkflow(payload: VisualTimelinePayload) {
 		return { success: true, message: `${segments.length} segments` };
 	} finally {
 		await releaseLock(videoId, userId);
+		if (suggestSpeakers) await suggestSpeakerNames(videoId);
 	}
+}
+
+async function suggestSpeakerNames(videoId: string): Promise<void> {
+	"use step";
+
+	await queueSpeakerSuggestions(videoId);
 }
 
 async function loadVideoBucket(videoId: string) {
@@ -122,12 +132,12 @@ async function prepareFrames(
 		if (!hasSource)
 			return { status: "skipped", reason: `No source video at ${sourceKey}` };
 
-		await startWhisperTask({
+		await startMediaTask({
 			bucket: serverEnv().CAP_AWS_BUCKET,
 			inputKey: sourceKey,
 			outputKey: indexKey,
+			mode: "keyframes",
 			environment: {
-				TASK_MODE: "keyframes",
 				FRAMES_PREFIX: framesPrefix(userId, videoId),
 			},
 		});

@@ -17,6 +17,8 @@ import { isAiConfigured } from "@/lib/ai/provider";
 import { AiUnavailableError, runWithAiProviders } from "@/lib/ai/run";
 import { setGeneratedAiContent } from "@/lib/ai-content-metadata";
 import { queueKnowledgeIndex } from "@/lib/knowledge/queue";
+import { CONFIRMED_NAMES_NOTE } from "@/lib/speakers/labels";
+import { withSpeakerNames } from "@/lib/speakers/transcript";
 import { enqueueVideoStorageNameSync } from "@/lib/sync-video-storage-names";
 import { organizationGlossary } from "@/lib/transcribe-vocabulary-store";
 import { decodeStorageVideo } from "@/lib/video-storage";
@@ -43,6 +45,9 @@ interface VttSegment {
 interface TranscriptData {
 	segments: VttSegment[];
 	text: string;
+	/** Counted by label: names can repeat. */
+	speakerCount: number;
+	named: boolean;
 }
 
 interface AiResult {
@@ -215,7 +220,11 @@ async function fetchTranscript(
 		return null;
 	}
 
-	const segments = parseVttWithTimestamps(vtt.value);
+	const speakerCount = countTranscriptSpeakers(
+		parseVttWithTimestamps(vtt.value),
+	);
+	const named = await withSpeakerNames(videoId, vtt.value);
+	const segments = parseVttWithTimestamps(named);
 	const text = segments
 		.map((s) => s.text)
 		.join(" ")
@@ -225,7 +234,7 @@ async function fetchTranscript(
 		return null;
 	}
 
-	return { segments, text };
+	return { segments, text, speakerCount, named: named !== vtt.value };
 }
 
 async function markError(videoId: string): Promise<void> {
@@ -273,10 +282,10 @@ async function generateWithAi(
 		duration !== null && duration > 0
 			? duration
 			: getVideoDuration(transcript.segments);
-	const meeting = countTranscriptSpeakers(transcript.segments) >= 2;
+	const meeting = transcript.speakerCount >= 2;
 	const languageInstruction = `${getAiLanguageInstruction(language)}${transcriptCaveat(
 		await organizationGlossary(orgId),
-	)}`;
+	)}${transcript.named ? `\n- ${CONFIRMED_NAMES_NOTE}` : ""}`;
 
 	let result: AiResult;
 	if (chunks.length === 1) {

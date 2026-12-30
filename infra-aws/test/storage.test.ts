@@ -38,6 +38,10 @@ describe("Storage", () => {
 						Prefix: "system/meeting-debug/",
 						ExpirationInDays: 3,
 					}),
+					Match.objectLike({
+						Prefix: "system/voiceprints/",
+						ExpirationInDays: 1,
+					}),
 				],
 			},
 		});

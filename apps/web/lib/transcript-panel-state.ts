@@ -113,8 +113,8 @@ export function hasTranscriptionStalled({
 /**
  * True when a finished transcription has no cues to render.
  *
- * Covers both "the fetch failed" and "the VTT was genuinely empty" — Whisper
- * returns zero words for a track that carries only a noise floor, which yields a
+ * Covers both "the fetch failed" and "the VTT was genuinely empty" — a service
+ * can return zero words for a track that carries only a noise floor, which yields a
  * valid but cue-less `WEBVTT` file. Either way the panel must say so; falling
  * through to the normal view would render an empty list with no explanation.
  */

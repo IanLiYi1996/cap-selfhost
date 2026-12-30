@@ -7,6 +7,7 @@ import { generateText } from "ai";
 import { eq } from "drizzle-orm";
 import { runWithAiProviders } from "@/lib/ai/run";
 import { queueKnowledgeIndex } from "@/lib/knowledge/queue";
+import { isMediaTaskConfigured, startMediaTask } from "@/lib/media-tasks";
 import { fetchStorageUrl } from "@/lib/storage-fetch";
 import {
 	type MaterialEntry,
@@ -36,7 +37,6 @@ import {
 } from "@/lib/video-materials/pages";
 import { readText, updateJsonObject } from "@/lib/video-materials/storage";
 import { decodeStorageVideo } from "@/lib/video-storage";
-import { startWhisperTask } from "@/lib/whisper";
 import { runWorkflowPromise } from "@/lib/workflow-runtime";
 
 interface MaterialProcessingPayload {
@@ -116,14 +116,14 @@ async function renderMaterialPages(
 		return { status: "skipped", reason: `${material.kind} has no pages` };
 	}
 	const env = serverEnv();
-	if (!env.WHISPER_CLUSTER_ARN || !env.WHISPER_TASK_DEFINITION_ARN) {
+	if (!isMediaTaskConfigured()) {
 		return { status: "skipped", reason: "No render task configured" };
 	}
 
 	const indexKey = pagesIndexKey(video.ownerId, video.id, material.id);
 	let index = parsePagesIndex(await read(indexKey));
 	if (!index) {
-		await startWhisperTask({
+		await startMediaTask({
 			bucket: env.CAP_AWS_BUCKET,
 			inputKey: materialFileKey(
 				video.ownerId,
@@ -132,8 +132,8 @@ async function renderMaterialPages(
 				material.name,
 			),
 			outputKey: indexKey,
+			mode: "render-pages",
 			environment: {
-				TASK_MODE: "render-pages",
 				PAGES_PREFIX: pageImagesPrefix(video.ownerId, video.id, material.id),
 			},
 		});

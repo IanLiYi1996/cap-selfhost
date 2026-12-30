@@ -1,3 +1,4 @@
+import { withSpeakerNames } from "@/lib/speakers/transcript";
 import "server-only";
 
 import { db } from "@cap/database";
@@ -181,7 +182,7 @@ export const getMcpCapContext = async (
 		);
 		if (vtt && vtt.length > 2_000_000) transcriptStatus = "too_large";
 		else if (vtt) {
-			transcript = parseAgentVtt(vtt);
+			transcript = parseAgentVtt(await withSpeakerNames(row.id, vtt));
 			transcriptStatus = "available";
 		}
 	}

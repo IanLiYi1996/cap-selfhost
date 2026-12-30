@@ -8,7 +8,7 @@ import {
 	transcribeLanguageSettings,
 	transcribeOutputKey,
 } from "@/lib/aws-transcribe";
-import { whisperResultToEditResult } from "@/lib/whisper";
+import { transcriptResultToEditResult } from "@/lib/transcription/words";
 
 const item = (
 	content: string,
@@ -78,7 +78,7 @@ describe("parseTranscribeResult", () => {
 		const result = parseTranscribeResult({
 			results: { items: [item("hi", 0, 0.5)] },
 		});
-		expect(whisperResultToEditResult(result).speech_model_used).toBe(
+		expect(transcriptResultToEditResult(result).speech_model_used).toBe(
 			"aws-transcribe",
 		);
 	});

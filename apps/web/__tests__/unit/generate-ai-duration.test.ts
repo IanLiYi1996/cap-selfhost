@@ -2,15 +2,18 @@ import { MySqlDialect } from "drizzle-orm/mysql-core";
 import { Option } from "effect";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { dbMock, generateTextMock, runWorkflowPromiseMock } = vi.hoisted(() => ({
-	dbMock: vi.fn(),
-	generateTextMock: vi.fn(),
-	runWorkflowPromiseMock: vi.fn(),
-}));
+const { dbMock, generateTextMock, namesMock, runWorkflowPromiseMock } =
+	vi.hoisted(() => ({
+		namesMock: vi.fn(async () => ({}) as Record<string, string>),
+		dbMock: vi.fn(),
+		generateTextMock: vi.fn(),
+		runWorkflowPromiseMock: vi.fn(),
+	}));
 
 vi.mock("@cap/database", () => ({ db: dbMock }));
 vi.mock("@cap/env", () => ({ serverEnv: () => ({}) }));
 vi.mock("@cap/web-backend/src/Storage/index", () => ({ Storage: {} }));
+vi.mock("@/lib/speakers/store", () => ({ loadSpeakerNames: namesMock }));
 vi.mock("@/lib/video-storage", () => ({ decodeStorageVideo: vi.fn() }));
 vi.mock("@/lib/workflow-runtime", () => ({
 	runWorkflowPromise: runWorkflowPromiseMock,
@@ -39,6 +42,7 @@ async function generate(
 	chapters: { title: string; start: number }[],
 	multiChunk: boolean,
 	lastCueEnd = "00:05:01.500",
+	opening = "",
 ) {
 	const video = {
 		name: "Customer demo",
@@ -64,7 +68,7 @@ async function generate(
 	});
 	runWorkflowPromiseMock.mockResolvedValue(
 		Option.some(
-			`WEBVTT\n\n00:00:00.000 --> 00:00:02.000\n${multiChunk ? "a".repeat(24000) : "I explain the demo."}\n\n00:05:00.000 --> ${lastCueEnd}\nI finish the demonstration.\n`,
+			`WEBVTT\n\n00:00:00.000 --> 00:00:02.000\n${opening}${multiChunk ? "a".repeat(24000) : "I explain the demo."}\n\n00:05:00.000 --> ${lastCueEnd}\nI finish the demonstration.\n`,
 		),
 	);
 	generateTextMock.mockResolvedValue({
@@ -127,6 +131,25 @@ describe.each([false, true])("AI duration with multiChunk=%s", (multiChunk) => {
 			expect(generateTextMock.mock.calls[0]?.[0].prompt).toContain(
 				"303 seconds long",
 			);
+		},
+	);
+});
+
+describe("speaker names in the prompts", () => {
+	const prompts = () => JSON.stringify(generateTextMock.mock.calls);
+
+	it.each([false, true])(
+		"appear only once confirmed (multiChunk=%s)",
+		async (multiChunk) => {
+			const text = (name: string) => `${name}: `;
+			await generate(301.5, [], multiChunk, undefined, "Speaker A: ");
+			expect(prompts()).toContain(text("Speaker A"));
+			expect(prompts()).not.toContain("confirmed those names");
+			generateTextMock.mockClear();
+			namesMock.mockResolvedValueOnce({ A: "张三" });
+			await generate(301.5, [], multiChunk, undefined, "Speaker A: ");
+			expect(prompts()).toContain(text("张三"));
+			expect(prompts()).toContain("confirmed those names");
 		},
 	);
 });

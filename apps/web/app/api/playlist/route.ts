@@ -46,6 +46,7 @@ import {
 	playbackUrlValidity,
 	streamUrlValidity,
 } from "@/lib/signed-url-validity";
+import { withSpeakerNames } from "@/lib/speakers/transcript";
 import { isEditSourceObjectKey } from "@/lib/video-edit-processing";
 import { CACHE_CONTROL_HEADERS } from "@/utils/helpers";
 import {
@@ -685,6 +686,11 @@ const getPlaylistResponse = (
 			return yield* bucket
 				.getObject(`${video.ownerId}/${video.id}/transcription.vtt`)
 				.pipe(
+					Effect.andThen(
+						Effect.transposeMapOption((vtt) =>
+							Effect.promise(() => withSpeakerNames(video.id, vtt)),
+						),
+					),
 					Effect.andThen(
 						Option.match({
 							onNone: () => Effect.fail(new HttpApiError.NotFound()),

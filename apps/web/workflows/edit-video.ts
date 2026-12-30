@@ -32,7 +32,10 @@ import {
 } from "@/lib/edit-transcript";
 import { decryptEditTranscriptObject } from "@/lib/edit-transcript-storage";
 import { startAiGeneration } from "@/lib/generate-ai";
+import { labelsAfterEdit } from "@/lib/speakers/edits";
+import { clearSpeakers, remapSpeakerNames } from "@/lib/speakers/store";
 import { transcribeVideo } from "@/lib/transcribe";
+import { isTranscriptionConfigured } from "@/lib/transcription/configured";
 import {
 	clearFailedEdit,
 	type EditOperation,
@@ -47,7 +50,6 @@ import {
 	remapCurrentOutputTimeThroughEdit,
 } from "@/lib/video-edits";
 import { decodeStorageVideo } from "@/lib/video-storage";
-import { isTranscriptionConfigured } from "@/lib/whisper";
 import { runWorkflowPromise } from "@/lib/workflow-runtime";
 
 interface EditVideoWorkflowPayload {
@@ -665,6 +667,16 @@ async function rewriteTranscriptObjectsForEdit(
 		.pipe(runWorkflowPromise);
 }
 
+async function readCaptions(video: typeof videos.$inferSelect) {
+	const [bucket] = await Storage.getAccessForVideo(
+		decodeStorageVideo(video),
+	).pipe(runWorkflowPromise);
+	const captions = await bucket
+		.getObject(`${video.ownerId}/${video.id}/transcription.vtt`)
+		.pipe(runWorkflowPromise);
+	return Option.getOrNull(captions);
+}
+
 async function clearTranscriptObjects(video: typeof videos.$inferSelect) {
 	const [bucket] = await Storage.getAccessForVideo(
 		decodeStorageVideo(video),
@@ -817,6 +829,14 @@ export async function saveEditResultAndComplete(
 		);
 	}
 
+	const labels = originalTranscript
+		? labelsAfterEdit(
+				await readCaptions(video),
+				originalTranscript,
+				previousSpec,
+			)
+		: null;
+
 	await withEditOperation(
 		videoId,
 		sourceKey,
@@ -829,6 +849,10 @@ export async function saveEditResultAndComplete(
 				videoId: video.id,
 				userId: video.ownerId,
 			});
+			// Moving names twice would swap people, so it belongs to this
+			// once-only commit rather than to the retried steps after it.
+			if (labels) await remapSpeakerNames(videoId, labels, tx);
+			else await clearSpeakers(videoId, tx);
 			const source = {
 				...lockedVideo.source,
 				...getEditOutputKeys(lockedVideo.ownerId, videoId, operation),

@@ -1,10 +1,10 @@
 import type { Metadata } from "next";
-import { TranscriptionVocabulary } from "./TranscriptionVocabulary";
+import { TranscriptionSettings } from "./TranscriptionSettings";
 
 export const metadata: Metadata = {
 	title: "Transcription — Cap",
 };
 
 export default function TranscriptionPage() {
-	return <TranscriptionVocabulary />;
+	return <TranscriptionSettings />;
 }

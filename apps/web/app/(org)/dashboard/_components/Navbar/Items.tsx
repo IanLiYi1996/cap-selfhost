@@ -60,6 +60,7 @@ import {
 	CogIcon,
 	ImportIcon,
 	LayersIcon,
+	PeopleIcon,
 	RecordIcon,
 } from "../AnimatedIcons";
 import type { CogIconHandle } from "../AnimatedIcons/Cog";
@@ -101,6 +102,12 @@ const AdminNavItems = ({ toggleMobileNav }: Props) => {
 			name: "Knowledge",
 			href: `/dashboard/knowledge`,
 			icon: <LayersIcon />,
+			subNav: [],
+		},
+		{
+			name: "People",
+			href: `/dashboard/people`,
+			icon: <PeopleIcon />,
 			subNav: [],
 		},
 		{

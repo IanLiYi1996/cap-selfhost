@@ -9,6 +9,7 @@ import { eq } from "drizzle-orm";
 import { Effect, Exit, Option } from "effect";
 import * as EffectRuntime from "@/lib/server";
 import { runPromise } from "@/lib/server";
+import { withSpeakerNames } from "@/lib/speakers/transcript";
 import { decodeStorageVideo } from "@/lib/video-storage";
 
 export async function getTranscript(
@@ -69,7 +70,7 @@ export async function getTranscript(
 
 		return {
 			success: true,
-			content: vttContent.value,
+			content: await withSpeakerNames(videoId, vttContent.value),
 			message: "Transcript retrieved successfully",
 		};
 	} catch (error) {

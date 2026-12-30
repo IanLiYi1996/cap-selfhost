@@ -12,6 +12,7 @@ import { runWithAiProviders } from "@/lib/ai/run";
 import { isRateLimited, RATE_LIMIT_IDS } from "@/lib/rate-limit";
 import * as EffectRuntime from "@/lib/server";
 import { runPromise } from "@/lib/server";
+import { withSpeakerNames } from "@/lib/speakers/transcript";
 import { decodeStorageVideo } from "@/lib/video-storage";
 import {
 	type LanguageCode,
@@ -95,7 +96,8 @@ export async function translateTranscript(
 		return { success: false, message: "Original transcript not found" };
 	}
 
-	const digest = sourceDigest(originalVtt.value);
+	const source = await withSpeakerNames(videoId, originalVtt.value);
+	const digest = sourceDigest(source);
 	const pairKey = `${videoId}:${targetLanguage}:${digest}`;
 	const running = translationsInFlight.get(pairKey);
 	if (running) return waitForRunningTranslation(running);
@@ -104,7 +106,7 @@ export async function translateTranscript(
 		bucket,
 		pairKey,
 		digest,
-		source: originalVtt.value,
+		source,
 		targetLanguage,
 		translatedKey: `${video.ownerId}/${videoId}/transcription.${targetLanguage}.vtt`,
 		attemptKey: `${video.ownerId}/${videoId}/translation-status/${targetLanguage}.${digest.slice(0, 16)}.json`,

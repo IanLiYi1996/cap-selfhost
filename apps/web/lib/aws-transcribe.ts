@@ -12,10 +12,13 @@ import {
 	type SpeakerSample,
 	syncLanguageSettings,
 	syncVocabularySettings,
-	type TranscribeChunk,
 	transcribeSync,
 } from "@/lib/aws-transcribe-sync";
-import type { WhisperResult, WhisperWord } from "@/lib/whisper";
+import type { TranscribeChunk } from "@/lib/transcription/chunks";
+import type {
+	TranscriptResult,
+	TranscriptWord,
+} from "@/lib/transcription/words";
 
 /**
  * Amazon Transcribe as the batch backend. Measured against Whisper medium on
@@ -148,7 +151,7 @@ const speakerLetter = (label: unknown): string | null => {
 	return index < 26 ? String.fromCharCode(65 + index) : `S${index + 1}`;
 };
 
-export function parseTranscribeResult(raw: unknown): WhisperResult {
+export function parseTranscribeResult(raw: unknown): TranscriptResult {
 	const results =
 		raw && typeof raw === "object"
 			? (raw as { results?: unknown }).results
@@ -161,7 +164,7 @@ export function parseTranscribeResult(raw: unknown): WhisperResult {
 		throw new Error("Amazon Transcribe output has no results.items array");
 	}
 
-	const words: WhisperWord[] = [];
+	const words: TranscriptWord[] = [];
 	for (const entry of items) {
 		if (!entry || typeof entry !== "object") continue;
 		const record = entry as Record<string, unknown>;
@@ -244,7 +247,7 @@ export async function runTranscribeJob(params: {
 		/** Removes whatever chunkKey created. */
 		cleanup: () => Promise<void>;
 	};
-}): Promise<WhisperResult> {
+}): Promise<TranscriptResult> {
 	// Both transcription paths (early-from-segments and post-mux) and step
 	// retries can reach this for one video, so the deterministic job name and
 	// the stored output make every caller converge on a single job.

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { domainToUnicode } from "node:url";
 import { STRIPE_AVAILABLE } from "@cap/utils";
 import { type ImageUpload, Organisation, User } from "@cap/web-domain";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import type { MySql2Database } from "drizzle-orm/mysql2";
 import type { Adapter } from "next-auth/adapters";
 import { nanoId } from "../helpers.ts";
@@ -10,12 +10,15 @@ import { enqueueLoopsSync } from "../loops/queue.ts";
 import { insertPersonalOrganization } from "../organization-pointer.ts";
 import {
 	accounts,
+	knownPeople,
 	organizationInvites,
 	organizationMembers,
 	organizations,
 	sessions,
 	users,
 	verificationTokens,
+	videoSpeakerNames,
+	voiceSearches,
 } from "../schema.ts";
 import { sealAccountToken } from "./account-tokens.ts";
 import type { ValidatedSsoIdentity } from "./sso.ts";
@@ -303,7 +306,24 @@ export function DrizzleAdapter(
 			return row;
 		},
 		async deleteUser(userId) {
-			await db.delete(users).where(eq(users.id, User.UserId.make(userId)));
+			const id = User.UserId.make(userId);
+			await db.transaction(async (tx) => {
+				const people = await tx
+					.select({ id: knownPeople.id })
+					.from(knownPeople)
+					.where(eq(knownPeople.ownerId, id));
+				if (people.length > 0) {
+					await tx.delete(videoSpeakerNames).where(
+						inArray(
+							videoSpeakerNames.personId,
+							people.map((person) => person.id),
+						),
+					);
+					await tx.delete(knownPeople).where(eq(knownPeople.ownerId, id));
+				}
+				await tx.delete(voiceSearches).where(eq(voiceSearches.ownerId, id));
+				await tx.delete(users).where(eq(users.id, id));
+			});
 		},
 		async linkAccount(account: LinkAccountData) {
 			if (account.provider === "workos") {

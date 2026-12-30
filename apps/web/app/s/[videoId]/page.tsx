@@ -94,6 +94,7 @@ import {
 } from "@/lib/social-crawlers";
 import { getSpaceUpNext } from "@/lib/space-up-next";
 import { transcribeVideo } from "@/lib/transcribe";
+import { isTranscriptionConfigured } from "@/lib/transcription/configured";
 import {
 	areViewerDownloadsEnabled,
 	canUserDownloadVideo,
@@ -105,7 +106,6 @@ import {
 } from "@/lib/video-edits";
 import { getVideoViewCount } from "@/lib/video-view-count";
 import { withoutCreatorClient } from "@/lib/viewer-video-metadata";
-import { isTranscriptionConfigured } from "@/lib/whisper";
 import { optionFromTOrFirst } from "@/utils/effect";
 import { isAiGenerationEnabled } from "@/utils/flags";
 import {

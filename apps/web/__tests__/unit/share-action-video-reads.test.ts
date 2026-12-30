@@ -208,7 +208,12 @@ describe("share page actions", () => {
 			mocks.user = { ...viewer, id: User.UserId.make("owner") };
 			await expect(run()).resolves.toMatchObject(expected);
 			expect(videoReads()).toBe(1);
-			expect(mocks.query).toHaveBeenCalledTimes(1);
+			// Besides the video, only the names of its speakers.
+			const others = mocks.query.mock.calls.filter(
+				([query]) => !String(query).includes("`video_speaker_names`"),
+			);
+			expect(others).toHaveLength(1);
+			expect(mocks.query.mock.calls.length).toBeLessThanOrEqual(2);
 		});
 
 		it("reads a password-protected video once after its password is verified", async () => {

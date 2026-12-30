@@ -4,7 +4,7 @@ import type { User, Video } from "@cap/web-domain";
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { start } from "workflow/api";
 import { isMediaProcessingSuspended } from "@/lib/media-processing-policy";
-import { isTranscriptionConfigured } from "@/lib/whisper";
+import { isTranscriptionConfigured } from "@/lib/transcription/configured";
 import { transcribeVideoWorkflow } from "@/workflows/transcribe";
 
 type TranscribeResult = {

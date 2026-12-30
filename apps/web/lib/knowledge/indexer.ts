@@ -4,6 +4,7 @@ import type { VideoMetadata } from "@cap/database/types";
 import { Storage } from "@cap/web-backend/src/Storage/index";
 import type { Video } from "@cap/web-domain";
 import { eq } from "drizzle-orm";
+import { withSpeakerNames } from "@/lib/speakers/transcript";
 import { fetchStorageUrl } from "@/lib/storage-fetch";
 import { loadMaterials } from "@/lib/video-materials/materials";
 import { readText } from "@/lib/video-materials/storage";
@@ -96,7 +97,10 @@ export async function indexVideoKnowledge(
 	const chunks: KnowledgeChunk[] = video.isScreenshot
 		? []
 		: withUniqueKeys([
-				...transcriptChunks(videoId, vtt ? parseVttCues(vtt) : []),
+				...transcriptChunks(
+					videoId,
+					vtt ? parseVttCues(await withSpeakerNames(videoId, vtt)) : [],
+				),
 				...visualChunks(videoId, segments),
 				...frameChunks(videoId, frames, segments),
 				...summaryChunks(

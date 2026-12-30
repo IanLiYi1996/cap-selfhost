@@ -6,6 +6,8 @@ import {
 	type ComponentProps,
 	type PropsWithChildren,
 	type RefObject,
+	startTransition,
+	useEffect,
 	useLayoutEffect,
 	useRef,
 	useState,
@@ -24,12 +26,28 @@ const loadFeatures = async () => {
 	return features;
 };
 
+const notYet = () => new Promise<never>(() => {});
+
 /**
  * The animation engine for the `motion/react-m` components below it. Those
  * render at once; the engine itself (about 35 KB gzipped) follows the video.
+ *
+ * It arrives in a transition because it must not share a render with anything
+ * that leaves an AnimatePresence: the engine then starts on an element that is
+ * already leaving, never reports it gone, and the element stays. The pointer
+ * going down is what often loads the engine, so the first click on a tab
+ * would hit this.
  */
 export function MotionFeatures({ children }: PropsWithChildren) {
-	return <LazyMotion features={loadFeatures}>{children}</LazyMotion>;
+	const [engine, setEngine] = useState<Awaited<
+		ReturnType<typeof loadFeatures>
+	> | null>(null);
+	useEffect(() => {
+		void loadFeatures().then((features) =>
+			startTransition(() => setEngine(features)),
+		);
+	}, []);
+	return <LazyMotion features={engine ?? notYet}>{children}</LazyMotion>;
 }
 
 /**

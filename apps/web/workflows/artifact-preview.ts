@@ -7,9 +7,9 @@ import {
 	loadArtifactMeta,
 	writeArtifactMeta,
 } from "@/lib/artifacts/store";
+import { isMediaTaskConfigured, startMediaTask } from "@/lib/media-tasks";
 import { parsePagesIndex } from "@/lib/video-materials/pages";
 import { readText } from "@/lib/video-materials/storage";
-import { startWhisperTask } from "@/lib/whisper";
 
 interface ArtifactPreviewPayload {
 	userId: string;
@@ -38,18 +38,18 @@ async function renderPreview(userId: string, artifactId: string) {
 	"use step";
 
 	const env = serverEnv();
-	if (!env.WHISPER_CLUSTER_ARN || !env.WHISPER_TASK_DEFINITION_ARN) return 0;
+	if (!isMediaTaskConfigured()) return 0;
 	const bucket = await artifactBucket(userId as User.UserId);
 	const meta = await loadArtifactMeta(bucket, userId, artifactId);
 	if (!meta) return 0;
 	const indexKey = artifactPreviewIndexKey(userId, artifactId);
 
-	await startWhisperTask({
+	await startMediaTask({
 		bucket: env.CAP_AWS_BUCKET,
 		inputKey: meta.fileKey,
 		outputKey: indexKey,
+		mode: "render-pages",
 		environment: {
-			TASK_MODE: "render-pages",
 			PAGES_PREFIX: artifactPreviewPrefix(userId, artifactId),
 		},
 	});

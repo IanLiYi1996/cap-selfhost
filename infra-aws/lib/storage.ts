@@ -68,6 +68,9 @@ export class Storage extends Construct {
 					expiration: cdk.Duration.days(7),
 				},
 				{ prefix: "system/meeting-debug/", expiration: cdk.Duration.days(3) },
+				// Deleted as soon as they are read; this catches what a late task
+				// still writes.
+				{ prefix: "system/voiceprints/", expiration: cdk.Duration.days(1) },
 			],
 		});
 

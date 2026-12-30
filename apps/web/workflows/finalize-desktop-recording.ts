@@ -40,8 +40,8 @@ import {
 } from "@/lib/media-processing-budget";
 import { getMediaServerCapacityDelay } from "@/lib/media-server-backpressure";
 import { transcribeVideo } from "@/lib/transcribe";
+import { isTranscriptionConfigured } from "@/lib/transcription/configured";
 import { decodeStorageVideo } from "@/lib/video-storage";
-import { isTranscriptionConfigured } from "@/lib/whisper";
 import { runWorkflowPromise } from "@/lib/workflow-runtime";
 
 interface FinalizeDesktopRecordingWorkflowPayload {

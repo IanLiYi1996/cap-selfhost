@@ -5,7 +5,7 @@
 #
 # Usage: ./infra-aws/scripts/deploy.sh [options]
 #   --admin-email EMAIL  create a Cognito user for EMAIL (prints its password once)
-#   --with-whisper       rebuild the Whisper image (built automatically the first time)
+#   --with-media-tasks   rebuild the media-tasks image (built automatically the first time)
 #   --skip-images        deploy infrastructure only, keep the current images
 #   --force              roll services even if a transcription is in flight
 #   --plan               show what would happen, change nothing
@@ -27,7 +27,7 @@ REGION="$(sed -n 's/^[[:space:]]*region: "\([^"]*\)".*/\1/p' "$INFRA/lib/config.
 export AWS_REGION="$REGION" AWS_DEFAULT_REGION="$REGION"
 
 ADMIN_EMAIL=""
-WITH_WHISPER=false
+WITH_MEDIA_TASKS=false
 SKIP_IMAGES=false
 FORCE=false
 PLAN=false
@@ -36,7 +36,7 @@ set_fed() { printf -v "FED_$1" '%s' "$2"; }
 while [ $# -gt 0 ]; do
 	case "$1" in
 	--admin-email) ADMIN_EMAIL="${2:?--admin-email needs a value}"; shift ;;
-	--with-whisper) WITH_WHISPER=true ;;
+	--with-media-tasks) WITH_MEDIA_TASKS=true ;;
 	--skip-images) SKIP_IMAGES=true ;;
 	--force) FORCE=true ;;
 	--plan) PLAN=true ;;
@@ -241,10 +241,10 @@ note "app: $APP_URL"
 
 # --- updates must not cut off work running inside cap-web --------------------
 if ! $FIRST_DEPLOY && ! $FORCE; then
-	whisper_family="$(aws ecs describe-task-definition --task-definition "$(resource AWS::ECS::TaskDefinition | tr '\t' '\n' | grep -i whisper | head -1)" \
+	media_task_family="$(aws ecs describe-task-definition --task-definition "$(resource AWS::ECS::TaskDefinition | tr '\t' '\n' | grep -i whisper | head -1)" \
 		--query 'taskDefinition.family' --output text 2>/dev/null || true)"
 	running=""
-	[ -n "$whisper_family" ] && running="$(aws ecs list-tasks --cluster "$CLUSTER" --family "$whisper_family" --query 'taskArns' --output text)"
+	[ -n "$media_task_family" ] && running="$(aws ecs list-tasks --cluster "$CLUSTER" --family "$media_task_family" --query 'taskArns' --output text)"
 	transcribing="$(aws transcribe list-transcription-jobs --status IN_PROGRESS --job-name-contains cap- --query 'TranscriptionJobSummaries[].TranscriptionJobName' --output text)"
 	if [ -n "$running$transcribing" ]; then
 		die "a transcription or keyframe task is running; rolling cap-web now would strand it. Wait, or pass --force"
@@ -292,21 +292,21 @@ if ! $SKIP_IMAGES; then
 	repo_name() { output "$1" | cut -d/ -f2; }
 	WEB_REPO="$(repo_name WebRepositoryUri)"
 	MEDIA_REPO="$(repo_name MediaServerRepositoryUri)"
-	WHISPER_REPO="$(repo_name WhisperRepositoryUri)"
-	if ! aws ecr describe-images --repository-name "$WHISPER_REPO" --image-ids imageTag=latest >/dev/null 2>&1; then
-		WITH_WHISPER=true
+	MEDIA_TASKS_REPO="$(repo_name WhisperRepositoryUri)"
+	if ! aws ecr describe-images --repository-name "$MEDIA_TASKS_REPO" --image-ids imageTag=latest >/dev/null 2>&1; then
+		WITH_MEDIA_TASKS=true
 	fi
 	IMAGES="web, media-server"
-	$WITH_WHISPER && IMAGES="$IMAGES, whisper (~2.6 GB, slow the first time)"
+	$WITH_MEDIA_TASKS && IMAGES="$IMAGES, media-tasks (slow the first time)"
 	log "Building and pushing images: $IMAGES"
 	if plan_or "build $IMAGES for $APP_URL"; then
 		BUILD_LOG="$STATE/build-images.log"
 		note "log: $BUILD_LOG"
 		# Redirected, not piped: a pipe would hide the script's exit status.
-		WHISPER_ARG=""
-		$WITH_WHISPER && WHISPER_ARG="$WHISPER_REPO"
+		MEDIA_TASKS_ARG=""
+		$WITH_MEDIA_TASKS && MEDIA_TASKS_ARG="$MEDIA_TASKS_REPO"
 		if ! "$INFRA/scripts/build-images.sh" "$ACCOUNT" "$WEB_REPO" "$MEDIA_REPO" "$APP_URL" \
-			"$WHISPER_ARG" >"$BUILD_LOG" 2>&1; then
+			"$MEDIA_TASKS_ARG" >"$BUILD_LOG" 2>&1; then
 			tail -30 "$BUILD_LOG" >&2
 			die "image build failed (full log: $BUILD_LOG)"
 		fi

@@ -165,6 +165,10 @@ vi.mock("@/lib/audio-enhance", () => ({
 	enhanceAudioFromUrl: async () => Buffer.from(""),
 }));
 
+vi.mock("@/lib/speakers/store", () => ({
+	clearSpeakers: vi.fn(async () => {}),
+	loadSpeakerNames: vi.fn(async () => ({})),
+}));
 vi.mock("@/lib/generate-ai", () => ({
 	startAiGeneration: mocks.startAiGeneration,
 }));

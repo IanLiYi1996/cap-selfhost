@@ -13,6 +13,14 @@ const mocks = vi.hoisted(() => ({
 	fetch: vi.fn(),
 	cloudfront: vi.fn(),
 	auth: vi.fn(),
+	object: vi.fn(),
+	decrypt: vi.fn(),
+	clearSpeakers: vi.fn(),
+	remapSpeakerNames: vi.fn(),
+}));
+vi.mock("@/lib/speakers/store", () => ({
+	clearSpeakers: mocks.clearSpeakers,
+	remapSpeakerNames: mocks.remapSpeakerNames,
 }));
 vi.mock("@cap/database", () => ({ db: mocks.db }));
 vi.mock("@cap/database/auth/session", () => ({ getCurrentUser: mocks.auth }));
@@ -66,7 +74,7 @@ vi.mock("@/lib/video-storage", () => ({
 	decodeStorageVideo: (video: unknown) => video,
 }));
 vi.mock("@/lib/edit-transcript-storage", () => ({
-	decryptEditTranscriptObject: () => null,
+	decryptEditTranscriptObject: mocks.decrypt,
 }));
 vi.mock("@/lib/generate-ai", () => ({ startAiGeneration: vi.fn() }));
 vi.mock("@/lib/transcribe", () => ({ transcribeVideo: vi.fn() }));
@@ -81,6 +89,10 @@ import {
 	createDesktopReuploadToken,
 	decodeDesktopReuploadToken,
 } from "@/lib/desktop-reupload-token";
+import {
+	createEditTranscript,
+	serializeEditTranscript,
+} from "@/lib/edit-transcript";
 import { saveMetadataAndComplete } from "@/workflows/admin-reprocess-video";
 import {
 	saveEditResultAndComplete,
@@ -239,11 +251,16 @@ beforeEach(() => {
 						Effect.succeed(
 							`https://storage.test/${options?.resolvePublishedOutput === false ? "canonical" : "published"}/${key}`,
 						),
-					getObject: () => Effect.succeed(Option.none()),
+					getObject: mocks.object,
+					putObject: () => Effect.void,
 					listObjects: () => Effect.succeed({ Contents: [] }),
 				},
 			]),
 	);
+	mocks.object.mockReturnValue(Effect.succeed(Option.none()));
+	mocks.decrypt.mockReturnValue(null);
+	mocks.clearSpeakers.mockReset();
+	mocks.remapSpeakerNames.mockReset();
 	mocks.retire.mockImplementation(async () => {
 		events.push("retire-job");
 	});
@@ -634,8 +651,74 @@ describe("edited recording publication", () => {
 				operation,
 			);
 			expect(events).toHaveLength(before);
+			// No word transcript: a new transcription follows, with new labels.
+			expect(mocks.clearSpeakers).toHaveBeenCalledTimes(1);
 		},
 	);
+
+	it("moves speaker names once, even when the step runs again", async () => {
+		const transcript = createEditTranscript(
+			{
+				words: ["B", "A"].map((speaker, i) => ({
+					text: `w${i}`,
+					start: i * 5000,
+					end: (i + 1) * 5000,
+					confidence: 1,
+					speaker,
+				})),
+			} as never,
+			10_000,
+		);
+		mocks.decrypt.mockReturnValue(serializeEditTranscript(transcript));
+		mocks.object.mockReturnValue(
+			Effect.succeed(
+				Option.some(
+					"WEBVTT\n\n1\n00:00:00.000 --> 00:00:05.000\nSpeaker A: w0\n\n2\n00:00:05.000 --> 00:00:10.000\nSpeaker B: w1\n",
+				),
+			),
+		);
+		const save = () => {
+			video.metadata.editProcessing ??= {
+				...operation,
+				ownerId: video.ownerId,
+				bucket: video.bucket,
+				storageIntegrationId: video.storageIntegrationId,
+				sourceKey,
+				source: JSON.stringify(video.source),
+				dispatch: "accepted",
+			};
+			return saveEditResultAndComplete(
+				"video",
+				sourceKey,
+				{ ...editSpec, keepRanges: [{ start: 0, end: 10 }] },
+				editSpec,
+				metadata,
+				operation,
+			);
+		};
+		await save();
+		const committed = {
+			...(video.metadata.completedVideoEdit as Record<string, unknown>),
+		};
+		expect(committed).toMatchObject(operation);
+		// As if the step had crashed after its commit but before completing.
+		delete video.metadata.completedVideoEdit;
+		video.metadata.editProcessing = {
+			...operation,
+			ownerId: video.ownerId,
+			bucket: video.bucket,
+			storageIntegrationId: video.storageIntegrationId,
+			sourceKey,
+			source: JSON.stringify(video.source),
+			dispatch: "accepted",
+			resultCommitted: true,
+		};
+		await save();
+		expect(mocks.remapSpeakerNames.mock.calls.map((call) => call[1])).toEqual([
+			{ A: "B", B: "A" },
+		]);
+		expect(mocks.clearSpeakers).not.toHaveBeenCalled();
+	});
 
 	it("checks a reprocessed canonical object before clearing its previous immutable publication", async () => {
 		await saveMetadataAndComplete("video", metadata);

@@ -11,6 +11,7 @@ import HomeIcon from "./Home";
 import ImportIcon from "./Import";
 import LayersIcon from "./Layers";
 import LogoutIcon from "./Logout";
+import PeopleIcon from "./People";
 import ReactionIcon from "./Reaction";
 import RecordIcon from "./Record";
 import ReferIcon from "./Refer";
@@ -31,6 +32,7 @@ export {
 	ChartLineIcon,
 	ClapIcon,
 	ChatIcon,
+	PeopleIcon,
 	ReactionIcon,
 	RecordIcon,
 };

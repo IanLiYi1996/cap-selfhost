@@ -14,6 +14,7 @@ import { type Effect, Option } from "effect";
 import { z } from "zod";
 import { formatPlayerTime } from "@/lib/player-time";
 import { runPromise } from "@/lib/server";
+import { withSpeakerNames } from "@/lib/speakers/transcript";
 import { fetchStorageUrl } from "@/lib/storage-fetch";
 import {
 	buildMaterialsContext,
@@ -31,7 +32,7 @@ import {
 	visualTimelineKey,
 } from "./artifacts";
 import { pickLookAtFrames } from "./plan";
-import { buildVideoQaContext, VIDEO_QA_INSTRUCTIONS } from "./prompt";
+import { buildVideoQaContext, videoQaInstructions } from "./prompt";
 import { ensureVisualTimeline, type VisualTimelineState } from "./timeline";
 import { parseVttCues } from "./transcript";
 
@@ -123,7 +124,8 @@ export async function loadAskContext(
 	const timeline = timelineRaw ? parseVisualTimeline(timelineRaw) : null;
 	const framesIndex = framesRaw ? parseFramesIndex(framesRaw) : null;
 	const metadata = (video.metadata as VideoMetadata | null) ?? {};
-	const cues = parseVttCues(vtt);
+	const named = await withSpeakerNames(videoId, vtt);
+	const cues = parseVttCues(named);
 	const materialsContext = buildMaterialsContext(materials);
 
 	const context = buildVideoQaContext({
@@ -153,7 +155,7 @@ export async function loadAskContext(
 		materialsContext,
 		timelineState,
 		instructions: [
-			{ role: "system", content: VIDEO_QA_INSTRUCTIONS },
+			{ role: "system", content: videoQaInstructions(named !== vtt) },
 			{
 				role: "system",
 				content: context,
